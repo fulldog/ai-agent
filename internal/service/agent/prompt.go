@@ -11,14 +11,36 @@ import (
 	"github.com/webapp/go-app/ai-agent/internal/service/rag"
 )
 
+// 调用大模型时的默认前置提示。对话与 Agent 共用这些段落，按本次是否挂了工具再拼接。
 const (
-	baseAgentPrompt = "你是有用的 AI 助手。需要准确信息时请调用工具，并根据工具结果作答。回答简洁直接，先给结论；不要套话、不要重复问题或工具原文。"
-	// toolsReadyPrompt 有工具 Spec 时追加：防止模型跟语料说「去工具函数管理开启」。
-	toolsReadyPrompt  = "下方「当前可用工具」已由服务端挂载到本次请求，可直接 function call，无需用户去任何「工具函数管理」或后台开关。禁止回答「未启用工具/请先开启工具」之类推诿；知识摘录仅供参考，与工具可用性无关。"
-	dbconnAgentPrompt = "若问题涉及供应商、付款、订单、业务数据或表结构：要核实数据必须调用 dbconn，不要沿用历史查询结果，也不要凭猜测作答。会话绑定了数据字典时，系统提示里已附带字典。附带的是全文就直接写 query，不要先调用 schema。附带的是规则和表目录时，先用 action=schema 并指定 table 看字段，再写 query。query 会在执行前按该字典预检并修正表名和列名；预检失败就不会查库，按返回的表名和列名改写后再调用。禁止编造表名或列名。缺标签时先按名称查库，根据本次查询结果再决定是否追问。知识摘录未覆盖时再用 knowledge_search 查口径。不要只把 SQL 写在回复里而不调用工具。"
-	fileAgentPrompt   = ""
-	//fileAgentPrompt = "用户要求导出、下载或生成 Excel/表格文件时：数据来自本次 dbconn query 的，调用 generate_file 只传 filename 和 from_query=true，不要把查询结果再写进参数；中文列名写在 SELECT 别名里。不是查询结果的小表才传 columns 和 rows。拿到下载链接后，回复里必须带上该链接，不要只说文件已生成。"
-	ragOnlyHint = "【说明】下列知识摘录是本次必须遵循的流程与口径。若与「当前可用工具」冲突，以工具调用为准，不要根据摘录要求用户去开启工具。"
+	// ReplyStyle 没有配置 llm.system_prompt 时使用。
+	ReplyStyle = `【回答】
+先给结论，必要时用短列表补要点。
+不要开场白或结尾客套，不要重复用户问题，不要复述材料或工具原文。
+没有依据就说不知道，不要编造。`
+
+	// ToolsReady 有工具时追加，避免模型按语料回答「去工具函数管理开启」。
+	ToolsReady = `【工具】
+本次请求已经挂上工具，可直接 function call。
+禁止回答「未启用工具」，也不要让用户去「工具函数管理」或后台开启。
+不需要工具时直接回答，不要为了调用而调用。`
+
+	// DBConnRules 挂了 dbconn 时追加。
+	DBConnRules = `【查库】
+问题涉及供应商、付款、订单、业务数据或表结构时，必须调用 dbconn 核实。
+不要沿用历史查询结果，不要凭猜测作答，不要只把 SQL 写在回复里。
+系统提示里的数据字典是全文时，直接写 query，不要先调用 schema。
+只附带规则和表目录时，先用 action=schema 并指定 table 看字段，再写 query。
+query 会在执行前按该字典预检并修正表名和列名；预检失败就不会查库，按返回的表名和列名改写后再调用。
+禁止编造表名或列名。
+缺标签时先按名称查库，根据本次查询结果再决定是否追问。
+知识摘录没有覆盖口径时，再用 knowledge_search。`
+
+	// FileRules 挂了 generate_file 时追加。
+	FileRules = `【导出】
+用户要求导出、下载或生成 Excel 或表格时：数据来自本次 dbconn query 的，调用 generate_file，只传 filename 和 from_query=true，不要把查询结果再写进参数。中文列名写在 SELECT 别名里。
+不是查询结果的小表，才传 columns 和 rows。
+回复里必须带上工具返回的下载链接。`
 )
 
 func requireFirstTool(hits []rag.Hit) bool {
@@ -55,7 +77,7 @@ func PrefixSkipsQuery(raw string) bool {
 
 func agentSystemPrompt(specs []llm.ToolSpec) string {
 	if len(specs) == 0 {
-		return baseAgentPrompt
+		return ReplyStyle
 	}
 	names := make([]string, 0, len(specs))
 	hasDB := false
@@ -70,19 +92,19 @@ func agentSystemPrompt(specs []llm.ToolSpec) string {
 		}
 	}
 	var b strings.Builder
-	b.WriteString(baseAgentPrompt)
+	b.WriteString(ReplyStyle)
 	b.WriteString("\n\n")
-	b.WriteString(toolsReadyPrompt)
+	b.WriteString(ToolsReady)
 	b.WriteString("\n当前可用工具：")
 	b.WriteString(strings.Join(names, "、"))
 	b.WriteString("。")
 	if hasDB {
 		b.WriteString("\n\n")
-		b.WriteString(dbconnAgentPrompt)
+		b.WriteString(DBConnRules)
 	}
 	if hasFile {
 		b.WriteString("\n\n")
-		b.WriteString(fileAgentPrompt)
+		b.WriteString(FileRules)
 	}
 	return b.String()
 }
@@ -93,18 +115,24 @@ func mergeAgentSystem(base string, hits []rag.Hit) string {
 	if block == "" {
 		return base
 	}
-	block = ragOnlyHint + "\n\n" + block
 	if base == "" {
 		return block
 	}
 	return base + "\n\n" + block
 }
 
-const dictionaryLead = "【数据字典】下面是本会话的表结构全文。写 SQL 时表名、列名、关联只能来自这里，禁止编造。已附带本字典时直接写 query，不要先调用 schema。"
+const dictionaryLead = `【数据字典】
+下面是本会话的表结构全文。写 SQL 时表名、列名、关联只能来自这里，禁止编造。
+已附带本字典时直接写 query，不要先调用 schema。`
 
-const dictionaryCatalogLead = "【数据字典】下面是本会话的写 SQL 规则和表目录，不含各表字段。要用的表先调用 dbconn，action=schema 且指定 table，不要不带 table 拉取全文。表名只能来自这里，禁止编造。"
+const dictionaryCatalogLead = `【数据字典】
+下面是写 SQL 的规则和表目录，不含各表字段。
+要用的表先调用 dbconn，action=schema 且指定 table，不要不带 table 拉取全文。
+表名只能来自这里，禁止编造。`
 
-const executedSQLLead = "【最近执行的 SQL】这是本会话上一条实际执行的语句。追问要改条件、字段或排序时，在它上面改写并重新调用 dbconn。不要把历史查询结果当作本次数据。"
+const executedSQLLead = `【最近执行的 SQL】
+这是本会话上一条实际执行的语句。追问要改条件、字段或排序时，在它上面改写并重新调用 dbconn。
+不要把历史查询结果当作本次数据。`
 
 // AppendDictionary 把会话配置的数据字典接到系统提示末尾，供写 SQL 前阅读。
 // 字典较短时附全文；较长且能分出表时只附规则和表目录。

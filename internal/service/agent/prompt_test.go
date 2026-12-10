@@ -13,18 +13,18 @@ import (
 func TestAgentSystemPrompt(t *testing.T) {
 	t.Parallel()
 	got := agentSystemPrompt(nil)
-	if got != baseAgentPrompt {
+	if got != ReplyStyle {
 		t.Fatalf("no tools: %q", got)
 	}
 	got = agentSystemPrompt([]llm.ToolSpec{{Function: llm.ToolSpecFunc{Name: "example_tool"}}})
-	if !strings.Contains(got, toolsReadyPrompt) || !strings.Contains(got, "example_tool") || strings.Contains(got, dbconnAgentPrompt) {
+	if !strings.Contains(got, ToolsReady) || !strings.Contains(got, "example_tool") || strings.Contains(got, DBConnRules) {
 		t.Fatalf("non-dbconn tool: %q", got)
 	}
 	got = agentSystemPrompt([]llm.ToolSpec{
 		{Function: llm.ToolSpecFunc{Name: "knowledge_search"}},
 		{Function: llm.ToolSpecFunc{Name: "dbconn"}},
 	})
-	if !strings.Contains(got, "dbconn") || !strings.Contains(got, "knowledge_search") || !strings.Contains(got, toolsReadyPrompt) {
+	if !strings.Contains(got, "dbconn") || !strings.Contains(got, "knowledge_search") || !strings.Contains(got, ToolsReady) {
 		t.Fatalf("dbconn prompt: %q", got)
 	}
 	if !strings.Contains(got, "必须调用 dbconn") || strings.Contains(got, "不要直接查库") {
@@ -34,7 +34,7 @@ func TestAgentSystemPrompt(t *testing.T) {
 		{Function: llm.ToolSpecFunc{Name: "dbconn"}},
 		{Function: llm.ToolSpecFunc{Name: "generate_file"}},
 	})
-	if fileAgentPrompt != "" && !strings.Contains(got, "from_query") {
+	if !strings.Contains(got, "from_query") {
 		t.Fatalf("file prompt: %q", got)
 	}
 	if !strings.Contains(got, "工具函数管理") {
@@ -111,8 +111,8 @@ func TestMergeAgentSystemAndInitialMessages(t *testing.T) {
 	if mergeAgentSystem("base", nil) != "base" {
 		t.Fatal("no hits")
 	}
-	got := mergeAgentSystem(baseAgentPrompt, []rag.Hit{{Content: "供应商付款规则"}})
-	if !strings.Contains(got, baseAgentPrompt) || !strings.Contains(got, ragOnlyHint) || !strings.Contains(got, "供应商付款规则") {
+	got := mergeAgentSystem(ReplyStyle, []rag.Hit{{Content: "供应商付款规则"}})
+	if !strings.Contains(got, ReplyStyle) || !strings.Contains(got, "【知识摘录】") || !strings.Contains(got, "供应商付款规则") {
 		t.Fatalf("rag: %q", got)
 	}
 	clean := sanitizeRAGHits([]rag.Hit{

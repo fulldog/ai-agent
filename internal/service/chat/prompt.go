@@ -3,10 +3,11 @@ package chat
 import (
 	"strings"
 
+	"github.com/webapp/go-app/ai-agent/internal/service/agent"
 	"github.com/webapp/go-app/ai-agent/internal/service/rag"
 )
 
-const defaultReplyStyle = "回答简洁直接：先给结论，必要时用短列表补要点。不要重复用户问题，不要开场白或结尾客套，不要复述已给出的材料全文。"
+const defaultReplyStyle = agent.ReplyStyle
 
 func (s *Service) replyStyle() string {
 	if s != nil && s.cfg != nil {

@@ -133,7 +133,7 @@ func TestToolSystemPrompt(t *testing.T) {
 		return llm.ToolSpec{Type: "function", Function: llm.ToolSpecFunc{Name: name}}
 	}
 	got := toolSystemPrompt([]llm.ToolSpec{spec("knowledge_search")})
-	if got != baseToolPrompt {
+	if !strings.Contains(got, baseToolPrompt) || !strings.Contains(got, "knowledge_search") || strings.Contains(got, dbconnToolPrompt) {
 		t.Fatalf("without dbconn: %q", got)
 	}
 	got = toolSystemPrompt([]llm.ToolSpec{spec("knowledge_search"), spec("dbconn")})

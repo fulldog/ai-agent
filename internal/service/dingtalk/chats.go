@@ -673,8 +673,8 @@ func wrapPrefixPrompt(prompt string) string {
 	if p == "" {
 		return ""
 	}
-	return "【本群规则，优先于后续工具调用约定】\n" + p + "\n" +
-		"规则要求先查库时必须先调用工具，不要凭历史结果或猜测作答。需要用户补充信息时，放在工具返回之后。只有规则写明不要查库时，本轮才只回复追问、不调用工具。"
+	return "【本群规则】优先于后面的默认工具约定。\n" + p + "\n" +
+		"规则要求先查库时必须先调用工具，不要凭历史结果或猜测作答。需要用户补充的信息，放在工具返回之后。只有规则写明不要查库时，本轮才只回复追问、不调用工具。"
 }
 
 func toChatItem(row model.DingTalkChat, corpora []model.Corpus) ChatItem {
