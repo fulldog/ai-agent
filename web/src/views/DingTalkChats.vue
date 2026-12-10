@@ -33,7 +33,7 @@
         </el-form-item>
       </el-form>
       <div class="toolbar-summary">
-        共 {{ filtered.length }} 个会话。回复模式和模型留空时跟随全局默认，保存后下一条消息生效。
+        共 {{ filtered.length }} 个会话。点「编辑」修改绑定与规则；回复模式和模型留空时跟随全局默认，保存后下一条消息生效。
       </div>
     </div>
 
@@ -53,63 +53,26 @@
             <el-tag v-else size="small" type="info" effect="light">不支持</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="绑定语料库" min-width="280">
+        <el-table-column label="绑定语料库" min-width="220">
           <template #default="{ row }">
-            <el-select
-              v-model="row.corpus_ids"
-              multiple
-              filterable
-              clearable
-              collapse-tags
-              collapse-tags-tooltip
-              placeholder="未绑定则检索全部库"
-              style="width: 100%"
-              @change="save(row)"
-            >
-              <el-option v-for="c in corpora" :key="c.id" :label="c.name" :value="c.id" />
-            </el-select>
+            <div v-if="corpusNames(row).length" class="cell-tags">
+              <el-tag v-for="name in corpusNames(row)" :key="name" size="small" effect="plain">{{ name }}</el-tag>
+            </div>
+            <span v-else class="muted">全部库</span>
           </template>
         </el-table-column>
-        <el-table-column label="工具" min-width="220">
+        <el-table-column label="工具" min-width="180">
           <template #default="{ row }">
-            <el-select
-              :model-value="shownTools(row)"
-              multiple
-              filterable
-              collapse-tags
-              collapse-tags-tooltip
-              placeholder="选择工具"
-              style="width: 100%"
-              @change="onToolsChange(row, $event)"
-            >
-              <el-option
-                v-for="t in toolCatalog"
-                :key="t.name"
-                :label="t.name"
-                :value="t.name"
-              />
-            </el-select>
+            <div v-if="shownTools(row).length" class="cell-tags">
+              <el-tag v-for="name in shownTools(row)" :key="name" size="small" type="info" effect="plain">{{ name }}</el-tag>
+            </div>
+            <span v-else class="muted">未挂工具</span>
           </template>
         </el-table-column>
-        <el-table-column label="模型" min-width="240">
+        <el-table-column label="模型" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">
-            <el-select
-              :model-value="llmValue(row)"
-              filterable
-              clearable
-              placeholder="默认模型"
-              style="width: 100%"
-              @change="saveLLM(row, $event)"
-            >
-              <el-option-group v-for="g in modelGroupsFor(row)" :key="g.provider" :label="groupLabel(g)">
-                <el-option
-                  v-for="m in g.models"
-                  :key="g.provider + '::' + m"
-                  :label="m"
-                  :value="g.provider + '::' + m"
-                />
-              </el-option-group>
-            </el-select>
+            <span v-if="llmValue(row)">{{ row.llm_provider }} / {{ row.llm_model }}</span>
+            <span v-else class="muted">默认模型</span>
           </template>
         </el-table-column>
         <el-table-column label="最近消息" width="180">
@@ -123,8 +86,62 @@
       </el-table>
     </div>
 
-    <el-drawer v-model="editOpen" :title="editTitle" size="480px" destroy-on-close>
+    <el-drawer v-model="editOpen" :title="editTitle" size="520px" destroy-on-close>
       <el-form v-if="editRow" label-position="top" class="edit-form">
+        <el-form-item label="绑定语料库">
+          <el-select
+            v-model="editDraft.corpus_ids"
+            multiple
+            filterable
+            clearable
+            collapse-tags
+            collapse-tags-tooltip
+            placeholder="未绑定则检索全部库"
+            style="width: 100%"
+          >
+            <el-option v-for="c in corpora" :key="c.id" :label="c.name" :value="c.id" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="工具">
+          <el-select
+            v-model="editDraft.tools"
+            multiple
+            filterable
+            collapse-tags
+            collapse-tags-tooltip
+            placeholder="选择工具"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="t in toolCatalog"
+              :key="t.name"
+              :label="t.name"
+              :value="t.name"
+              :title="t.description"
+            />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="模型">
+          <el-select
+            v-model="editDraft.llm"
+            filterable
+            clearable
+            placeholder="默认模型"
+            style="width: 100%"
+          >
+            <el-option-group v-for="g in editModelGroups" :key="g.provider" :label="groupLabel(g)">
+              <el-option
+                v-for="m in g.models"
+                :key="g.provider + '::' + m"
+                :label="m"
+                :value="g.provider + '::' + m"
+              />
+            </el-option-group>
+          </el-select>
+        </el-form-item>
+
         <el-form-item label="是否支持充值">
           <el-switch v-model="editDraft.recharge_enabled" active-text="支持" inactive-text="不支持" />
         </el-form-item>
@@ -230,6 +247,9 @@ interface DictionaryTreeState {
 }
 
 interface EditDraft {
+  corpus_ids: string[];
+  tools: string[];
+  llm: string;
   recharge_enabled: boolean;
   recharge_api: string;
   recharge_token: string;
@@ -266,6 +286,9 @@ const editOpen = ref(false);
 const editSaving = ref(false);
 const editRow = ref<DingTalkChat | null>(null);
 const editDraft = reactive<EditDraft>({
+  corpus_ids: [],
+  tools: [],
+  llm: "",
   recharge_enabled: false,
   recharge_api: "",
   recharge_token: "",
@@ -340,6 +363,13 @@ function shownTools(row: DingTalkChat): string[] {
   return row.tools || [];
 }
 
+function corpusNames(row: DingTalkChat): string[] {
+  const ids = row.corpus_ids || [];
+  if (!ids.length) return [];
+  const byID = new Map(corpora.value.map((c) => [c.id, c.name]));
+  return ids.map((id) => byID.get(id) || id);
+}
+
 function selectedTools(selected: string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -349,6 +379,19 @@ function selectedTools(selected: string[]): string[] {
     out.push(n);
   }
   return out;
+}
+
+function sameStringSet(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const set = new Set(b);
+  return a.every((v) => set.has(v));
+}
+
+function parseLLM(value: string): { provider: string; model: string } {
+  const raw = value || "";
+  const sep = raw.indexOf("::");
+  if (sep < 0) return { provider: "", model: "" };
+  return { provider: raw.slice(0, sep), model: raw.slice(sep + 2) };
 }
 
 function normalizeChat(row: DingTalkChat): DingTalkChat {
@@ -418,8 +461,17 @@ async function loadDictionaryGroups(items: Corpus[]): Promise<DictionaryGroup[]>
   return groups.filter((g) => g.documents.length > 0);
 }
 
+const editModelGroups = computed(() => {
+  const row = editRow.value;
+  if (!row) return modelGroups.value;
+  return modelGroupsFor(row);
+});
+
 function openEdit(row: DingTalkChat) {
   editRow.value = row;
+  editDraft.corpus_ids = [...(row.corpus_ids || [])];
+  editDraft.tools = [...(row.tools || [])];
+  editDraft.llm = llmValue(row);
   editDraft.recharge_enabled = !!row.recharge_enabled;
   editDraft.recharge_api = row.recharge_api || "";
   editDraft.recharge_token = row.recharge_token || "";
@@ -453,9 +505,34 @@ async function saveEdit() {
     }
   }
 
+  const tools = selectedTools(editDraft.tools);
+  const { provider, model } = parseLLM(editDraft.llm);
+  const corpusIDs = [...editDraft.corpus_ids];
+
   editSaving.value = true;
   try {
     let latest = row;
+
+    if (!sameStringSet(corpusIDs, row.corpus_ids || [])) {
+      latest = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/corpora`, {
+        method: "PUT",
+        body: JSON.stringify({ corpus_ids: corpusIDs }),
+      });
+    }
+
+    if (!sameStringSet(tools, row.tools || [])) {
+      latest = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/tools`, {
+        method: "PUT",
+        body: JSON.stringify({ tools }),
+      });
+    }
+
+    if (provider !== (row.llm_provider || "") || model !== (row.llm_model || "")) {
+      latest = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/llm`, {
+        method: "PUT",
+        body: JSON.stringify({ provider, model }),
+      });
+    }
 
     const rechargeChanged =
       editDraft.recharge_enabled !== !!row.recharge_enabled ||
@@ -513,27 +590,6 @@ async function saveEdit() {
   }
 }
 
-function onToolsChange(row: DingTalkChat, value: string[] | string) {
-  const selected = Array.isArray(value) ? value : value ? [value] : [];
-  void saveTools(row, selected);
-}
-
-async function saveTools(row: DingTalkChat, selected: string[]) {
-  const tools = selectedTools(selected);
-  const prev = row.tools || [];
-  if (tools.length === prev.length && tools.every((n, i) => n === prev[i])) return;
-  try {
-    const updated = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/tools`, {
-      method: "PUT",
-      body: JSON.stringify({ tools }),
-    });
-    applyChat(updated);
-  } catch (e) {
-    ElMessage.error(formatAPIError(e));
-    await load();
-  }
-}
-
 function groupLabel(g: LLMModelGroup): string {
   return g.error ? `${g.provider}（列表暂不可用）` : g.provider;
 }
@@ -543,8 +599,8 @@ function modelGroupsFor(row: DingTalkChat): LLMModelGroup[] {
     ...g,
     models: [...(g.models || [])],
   }));
-  const provider = row.llm_provider || "";
-  const model = row.llm_model || "";
+  const provider = (editDraft.llm ? parseLLM(editDraft.llm).provider : "") || row.llm_provider || "";
+  const model = (editDraft.llm ? parseLLM(editDraft.llm).model : "") || row.llm_model || "";
   if (!provider || !model) return groups;
   let group = groups.find((g) => g.provider === provider);
   if (!group) {
@@ -560,42 +616,6 @@ function llmValue(row: DingTalkChat): string {
   return `${row.llm_provider}::${row.llm_model}`;
 }
 
-async function saveLLM(row: DingTalkChat, value: string | null | undefined) {
-  const raw = value || "";
-  let provider = "";
-  let model = "";
-  const sep = raw.indexOf("::");
-  if (sep >= 0) {
-    provider = raw.slice(0, sep);
-    model = raw.slice(sep + 2);
-  }
-  if (provider === (row.llm_provider || "") && model === (row.llm_model || "")) return;
-  try {
-    const updated = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/llm`, {
-      method: "PUT",
-      body: JSON.stringify({ provider, model }),
-    });
-    applyChat(updated);
-    ElMessage.success("已保存，下一条消息生效");
-  } catch (e) {
-    ElMessage.error(formatAPIError(e));
-    await load();
-  }
-}
-
-async function save(row: DingTalkChat) {
-  try {
-    const updated = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/corpora`, {
-      method: "PUT",
-      body: JSON.stringify({ corpus_ids: row.corpus_ids || [] }),
-    });
-    applyChat(updated);
-  } catch (e) {
-    ElMessage.error(formatAPIError(e));
-    await load();
-  }
-}
-
 onMounted(() => {
   void load();
 });
@@ -604,6 +624,14 @@ onMounted(() => {
 <style scoped>
 .edit-form {
   padding: 0 4px 12px;
+}
+.cell-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.muted {
+  color: var(--el-text-color-secondary);
 }
 </style>
 
