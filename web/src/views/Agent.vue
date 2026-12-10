@@ -74,7 +74,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onMounted, onUnmounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { Connection, MagicStick, Tools, View } from "@element-plus/icons-vue";
 import { requestJSON, formatAPIError } from "@/api/client";
@@ -99,6 +99,49 @@ const running = ref(false);
 const events = ref<{ event: string; text: string }[]>([]);
 const finalOut = ref("");
 let abortCtl: AbortController | null = null;
+const LETUI_ACK = "请稍后并留意后续信息";
+let letuiPoll: number | undefined;
+
+function stopLetuiPoll() {
+  if (letuiPoll != null) {
+    window.clearInterval(letuiPoll);
+    letuiPoll = undefined;
+  }
+}
+
+async function followLetui(id: string) {
+  stopLetuiPoll();
+  const deadline = Date.now() + 5.5 * 60 * 1000;
+  const pull = async () => {
+    const data = await requestJSON<{ items: { role: string; content: string }[] }>(
+      `/api/v1/conversations/${id}/messages`,
+    );
+    const assistants = (data.items || []).filter((m) => m.role === "assistant");
+    const last = assistants[assistants.length - 1];
+    if (!last || last.content.includes(LETUI_ACK)) return false;
+    finalOut.value = last.content;
+    events.value.push({ event: "letui_result", text: last.content });
+    return true;
+  };
+  try {
+    if (await pull()) return;
+  } catch {
+    /* 第一段刚结束时第二段可能还没落库 */
+  }
+  letuiPoll = window.setInterval(() => {
+    void (async () => {
+      if (Date.now() > deadline) {
+        stopLetuiPoll();
+        return;
+      }
+      try {
+        if (await pull()) stopLetuiPoll();
+      } catch {
+        /* 下一轮再拉 */
+      }
+    })();
+  }, 2500);
+}
 
 const hero: HeroItem[] = [
   { icon: MagicStick, title: "工具循环", desc: "模型自行决定调用哪个工具、调用几轮", tone: "blue" },
@@ -113,6 +156,7 @@ async function run() {
     ElMessage.warning("请先在连接设置填写 X-User-Id");
     return;
   }
+  stopLetuiPoll();
   running.value = true;
   events.value = [];
   finalOut.value = "";
@@ -153,6 +197,9 @@ async function run() {
       },
       abortCtl.signal,
     );
+    if (conversationId.value && finalOut.value.includes(LETUI_ACK)) {
+      await followLetui(conversationId.value);
+    }
   } catch (e) {
     if ((e as Error).name !== "AbortError") ElMessage.error(formatAPIError(e));
   } finally {
@@ -164,6 +211,8 @@ async function run() {
 function stop() {
   abortCtl?.abort();
 }
+
+onUnmounted(stopLetuiPoll);
 
 onMounted(async () => {
   await models.refresh().catch(() => undefined);

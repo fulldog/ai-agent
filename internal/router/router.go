@@ -117,6 +117,7 @@ func Setup(application *app.App) *gin.Engine {
 			dbGroup.PUT("/dingtalk/chats/:id/tools", dingH.SetChatTools)
 			dbGroup.PUT("/dingtalk/chats/:id/reply-mode", dingH.SetChatReplyMode)
 			dbGroup.PUT("/dingtalk/chats/:id/llm", dingH.SetChatLLM)
+			dbGroup.PUT("/dingtalk/chats/:id/recharge", dingH.SetChatRecharge)
 
 			dbGroup.POST("/rag/search", ragH.Search)
 

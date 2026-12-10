@@ -8,10 +8,12 @@ import (
 // botCallback is the JSON payload of Stream topic /v1.0/im/bot/messages/get.
 // See https://open.dingtalk.com/document/orgapp/receive-message
 type botCallback struct {
-	ConversationID    string       `json:"conversationId"`
-	MsgID             string       `json:"msgId"`
-	SenderNick        string       `json:"senderNick"`
-	SenderStaffID     string       `json:"senderStaffId"`
+	ConversationID string `json:"conversationId"`
+	MsgID          string `json:"msgId"`
+	SenderNick     string `json:"senderNick"`
+	SenderStaffID  string `json:"senderStaffId"`
+	// SenderUnionID 外部群外部成员常无 senderStaffId，用 unionId 做会话隔离。
+	SenderUnionID     string       `json:"senderUnionId"`
 	ConversationType  string       `json:"conversationType"`
 	ConversationTitle string       `json:"conversationTitle"`
 	IsInAtList        flexibleBool `json:"isInAtList"`
@@ -68,6 +70,18 @@ func (b *flexibleBool) UnmarshalJSON(raw []byte) error {
 
 func (d *botCallback) inAtList() bool {
 	return d != nil && bool(d.IsInAtList)
+}
+
+// senderUID 会话主键：优先本企业 userId（senderStaffId），否则用 senderUnionId。
+// unionId 不能用于钉钉蓝字 @ / 多数 OpenAPI userIds，出站 @ 仍只看 SenderStaffID。
+func senderUID(data *botCallback) string {
+	if data == nil {
+		return ""
+	}
+	if uid := strings.TrimSpace(data.SenderStaffID); uid != "" {
+		return uid
+	}
+	return strings.TrimSpace(data.SenderUnionID)
 }
 
 func isBotMention(data *botCallback) bool {

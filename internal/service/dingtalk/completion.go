@@ -24,6 +24,9 @@ func (b *Bot) completeViaChat(ctx context.Context, data *botCallback, tr *msgTra
 	var acc strings.Builder
 	lastFlush := time.Now()
 	tr.outcome = "llm"
+	letuiReq, releaseLetui := b.letuiRequest(data, conv.ID, provider, modelName)
+	defer releaseLetui()
+	turnTools, forceLetui := b.chatToolsForTurn(data.ConversationID)
 	res, err := b.chat.CompleteStream(ctx, chat.CompleteInput{
 		ConversationID:   conv.ID,
 		UID:              uid,
@@ -39,12 +42,14 @@ func (b *Bot) completeViaChat(ctx context.Context, data *botCallback, tr *msgTra
 		PrefixSkipsQuery: skipQuery,
 		HistoryLimit:     historyLimit,
 		Dictionary:       b.chatDictionary(data.ConversationID),
-		Tools:            b.chatTools(data.ConversationID),
+		Tools:            turnTools,
 		ToolsOnly:        true,
 		SkipRAG:          skipRAG,
 		RequestID:        tr.requestID,
 		Provider:         provider,
 		Model:            modelName,
+		Letui:            letuiReq,
+		ForceLetui:       forceLetui,
 		LogLLMRequest: func(provider, model string, messages []llm.Message) {
 			turns := llmTurnLogs(messages, b.previewMax)
 			b.recordStep(tr, stepLLMRequest, eventLLMRequest, map[string]any{
@@ -111,6 +116,9 @@ func (b *Bot) completeViaAgent(ctx context.Context, data *botCallback, tr *msgTr
 	tr.outcome = "agent"
 	cid := conv.ID
 	toolTrace := make([]map[string]any, 0, 8)
+	letuiReq, releaseLetui := b.letuiRequest(data, conv.ID, provider, modelName)
+	defer releaseLetui()
+	turnTools, forceLetui := b.chatToolsForTurn(data.ConversationID)
 	res, err := b.agent.Run(ctx, agent.RunInput{
 		ConversationID:   &cid,
 		UID:              uid,
@@ -126,11 +134,13 @@ func (b *Bot) completeViaAgent(ctx context.Context, data *botCallback, tr *msgTr
 		PrefixSkipsQuery: skipQuery,
 		HistoryLimit:     historyLimit,
 		Dictionary:       b.chatDictionary(data.ConversationID),
-		Tools:            b.chatTools(data.ConversationID),
+		Tools:            turnTools,
 		ToolsOnly:        true,
 		SkipRAG:          skipRAG,
 		RequestID:        tr.requestID,
 		Stream:           true,
+		Letui:            letuiReq,
+		ForceLetui:       forceLetui,
 	}, func(ev agent.Event) error {
 		switch ev.Type {
 		case "delta":
@@ -238,6 +248,9 @@ func (b *Bot) completeViaWebAgent(ctx context.Context, data *botCallback, tr *ms
 	if topK <= 0 {
 		topK = 5
 	}
+	letuiReq, releaseLetui := b.letuiRequest(data, conv.ID, provider, modelName)
+	defer releaseLetui()
+	turnTools, forceLetui := b.chatToolsForTurn(data.ConversationID)
 	res, err := b.agent.Run(ctx, agent.RunInput{
 		ConversationID: &cid,
 		UID:            uid,
@@ -254,12 +267,14 @@ func (b *Bot) completeViaWebAgent(ctx context.Context, data *botCallback, tr *ms
 		PrefixSkipsQuery: skipQuery,
 		HistoryLimit:     historyLimit,
 		Dictionary:       b.chatDictionary(data.ConversationID),
-		Tools:            b.chatTools(data.ConversationID),
+		Tools:            turnTools,
 		ToolsOnly:        true,
 		RequireTool:      true,
 		SkipRAG:          skipRAG,
 		RequestID:        tr.requestID,
 		Stream:           true,
+		Letui:            letuiReq,
+		ForceLetui:       forceLetui,
 	}, func(ev agent.Event) error {
 		switch ev.Type {
 		case "delta":

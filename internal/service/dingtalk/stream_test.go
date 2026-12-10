@@ -149,13 +149,23 @@ func TestAckForFrame(t *testing.T) {
 
 func TestDecodeBotCallbackData(t *testing.T) {
 	t.Parallel()
-	raw := `{"conversationId":"cidA","senderStaffId":"16650","isInAtList":true,"conversationType":"2","sessionWebhook":"https://oapi.dingtalk.com/x","text":{"content":" 测试数据"},"msgtype":"text","msgId":"msg1"}`
+	raw := `{"conversationId":"cidA","senderStaffId":"16650","senderUnionId":"union-x","isInAtList":true,"conversationType":"2","sessionWebhook":"https://oapi.dingtalk.com/x","text":{"content":" 测试数据"},"msgtype":"text","msgId":"msg1"}`
 	var data botCallback
 	if err := json.Unmarshal([]byte(raw), &data); err != nil {
 		t.Fatal(err)
 	}
-	if data.SenderStaffID != "16650" || data.ConversationID != "cidA" || !data.inAtList() || data.MsgType != "text" {
+	if data.SenderStaffID != "16650" || data.SenderUnionID != "union-x" || data.ConversationID != "cidA" || !data.inAtList() || data.MsgType != "text" {
 		t.Fatalf("%+v", data)
+	}
+	if got := senderUID(&data); got != "16650" {
+		t.Fatalf("prefer staffId: %q", got)
+	}
+	onlyUnion := &botCallback{SenderUnionID: " union-y "}
+	if got := senderUID(onlyUnion); got != "union-y" {
+		t.Fatalf("fallback unionId: %q", got)
+	}
+	if got := senderUID(&botCallback{}); got != "" {
+		t.Fatalf("empty: %q", got)
 	}
 }
 

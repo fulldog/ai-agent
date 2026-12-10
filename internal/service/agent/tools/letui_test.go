@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/webapp/go-app/ai-agent/internal/service/letui"
 )
 
 func TestLooksLikeLetuiMessage(t *testing.T) {
@@ -53,5 +55,40 @@ func TestLetuiAssistantExec(t *testing.T) {
 	got, err = tool.Exec(context.Background(), []byte(`{}`), &Env{RAGQuery: "授权13800138000"})
 	if err != nil || !strings.Contains(got, "code") || saw != "授权13800138000|" {
 		t.Fatalf("fallback query: %q saw %q err=%v", got, saw, err)
+	}
+}
+
+func TestLetuiAssistantAcceptsOnlyCodeZero(t *testing.T) {
+	t.Parallel()
+	var jobs []letui.Job
+	tool := LetuiAssistant{
+		Analyze: func(ctx context.Context, text, requestID string) (string, error) {
+			if strings.Contains(text, "缺账户") {
+				return `{"code":1,"msg":"请补充账户","data":[]}`, nil
+			}
+			return `{"code":0,"msg":"解析成功","data":[{"KeyWordTypeStr":"退币"}]}`, nil
+		},
+		Submit: func(job letui.Job) string {
+			jobs = append(jobs, job)
+			return "job-1"
+		},
+	}
+	env := &Env{
+		RequestID: "r9",
+		Letui:     &letui.Request{Endpoint: letui.Endpoint{UnconfiguredText: letui.ConsoleUnboundText}},
+	}
+	got, err := tool.Exec(context.Background(), []byte(`{"text":"账户退币"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, `"phase":"accepted"`) || !strings.Contains(got, "退币服务") || len(jobs) != 1 {
+		t.Fatalf("got %s jobs %d", got, len(jobs))
+	}
+	if jobs[0].Keyword != "退币" || jobs[0].RequestID != "r9" {
+		t.Fatalf("job %+v", jobs[0])
+	}
+	got, err = tool.Exec(context.Background(), []byte(`{"text":"缺账户"}`), env)
+	if err != nil || strings.Contains(got, "accepted") || len(jobs) != 1 {
+		t.Fatalf("code=1 should not submit: %s jobs %d err %v", got, len(jobs), err)
 	}
 }

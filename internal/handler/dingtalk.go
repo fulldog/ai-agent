@@ -374,6 +374,41 @@ func (h *DingTalkHandler) SetChatLLM(c *gin.Context) {
 	c.JSON(http.StatusOK, item)
 }
 
+func (h *DingTalkHandler) SetChatRecharge(c *gin.Context) {
+	if h == nil || h.Bot == nil {
+		writeError(c, http.StatusServiceUnavailable, "unavailable", "dingtalk not configured")
+		return
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		writeError(c, http.StatusBadRequest, "bad_request", "invalid id")
+		return
+	}
+	var req struct {
+		Enabled bool   `json:"recharge_enabled"`
+		API     string `json:"recharge_api"`
+		Token   string `json:"recharge_token"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeError(c, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	item, err := h.Bot.SetChatRecharge(id, req.Enabled, req.API, req.Token)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			writeError(c, http.StatusNotFound, "not_found", "dingtalk chat not found")
+			return
+		}
+		if errors.Is(err, dingtalk.ErrRechargeConfig) {
+			writeError(c, http.StatusBadRequest, "bad_request", "开启充值时必须填写充值 API 和 Token")
+			return
+		}
+		writeError(c, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, item)
+}
+
 func parseOptionalUUID(raw string) (*uuid.UUID, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {

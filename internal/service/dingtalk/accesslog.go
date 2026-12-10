@@ -244,6 +244,8 @@ func receiveDetail(data *botCallback, uid string) map[string]any {
 	return map[string]any{
 		"uid":                  uid,
 		"sender_nick":          data.SenderNick,
+		"sender_staff_id":      strings.TrimSpace(data.SenderStaffID),
+		"sender_union_id":      strings.TrimSpace(data.SenderUnionID),
 		"msg_type":             data.MsgType,
 		"ding_conversation_id": data.ConversationID,
 		"conversation_title":   title,

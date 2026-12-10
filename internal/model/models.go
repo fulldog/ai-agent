@@ -284,6 +284,9 @@ type DingTalkChat struct {
 	ReplyMode            string     `gorm:"type:text;not null;default:'';comment:回复模式 chat/agent/web，空则跟随全局" json:"reply_mode"`
 	LLMProvider          string     `gorm:"type:text;not null;default:'';comment:LLM厂商，空则用默认厂商" json:"llm_provider"`
 	LLMModel             string     `gorm:"type:text;not null;default:'';comment:LLM模型，空则用厂商默认模型" json:"llm_model"`
+	RechargeEnabled      bool       `gorm:"not null;default:false;comment:是否支持充值" json:"recharge_enabled"`
+	RechargeAPI          string     `gorm:"type:text;not null;default:'';comment:充值API地址" json:"recharge_api"`
+	RechargeToken        string     `gorm:"type:text;not null;default:'';comment:充值API Token" json:"recharge_token"`
 	DictionaryDocumentID *uuid.UUID `gorm:"type:uuid;index;comment:数据字典文档ID，单选一篇语料" json:"dictionary_document_id,omitempty"`
 	LastSeenAt           time.Time  `gorm:"index;comment:最近一次收到消息时间" json:"last_seen_at"`
 	CreatedAt            time.Time  `gorm:"comment:创建时间" json:"created_at"`

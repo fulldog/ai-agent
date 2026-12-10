@@ -84,6 +84,8 @@ const ragCorpus = ref("");
 const topK = ref(5);
 const corpora = ref<Corpus[]>([]);
 const usageText = ref("");
+const LETUI_ACK = "请稍后并留意后续信息";
+let letuiPoll: number | undefined;
 const scrollRef = ref();
 const pageRef = ref<HTMLElement | null>(null);
 const LIST_WIDTH_KEY = "ai-agent-chat-list-width";
@@ -163,7 +165,40 @@ function scrollBottom() {
   if (wrap) wrap.scrollTop = wrap.scrollHeight;
 }
 
+function stopLetuiPoll() {
+  if (letuiPoll != null) {
+    window.clearInterval(letuiPoll);
+    letuiPoll = undefined;
+  }
+}
+
+function lastAssistantIsLetuiAck() {
+  const assistants = messages.value.filter((m) => m.role === "assistant");
+  const last = assistants[assistants.length - 1];
+  return !!last?.content.includes(LETUI_ACK);
+}
+
+function startLetuiPoll(id: string) {
+  stopLetuiPoll();
+  const deadline = Date.now() + 5.5 * 60 * 1000;
+  letuiPoll = window.setInterval(() => {
+    void (async () => {
+      if (Date.now() > deadline || currentId.value !== id) {
+        stopLetuiPoll();
+        return;
+      }
+      try {
+        await loadMessages(id);
+      } catch {
+        return;
+      }
+      if (!lastAssistantIsLetuiAck()) stopLetuiPoll();
+    })();
+  }, 2500);
+}
+
 async function selectConv(id: string) {
+  stopLetuiPoll();
   currentId.value = id;
   usageText.value = "";
   try {
@@ -276,6 +311,7 @@ async function send() {
       abortCtl.signal,
     );
     await loadMessages(currentId.value);
+    if (currentId.value && lastAssistantIsLetuiAck()) startLetuiPoll(currentId.value);
   } catch (e) {
     if ((e as Error).name === "AbortError") return;
     ElMessage.error(formatAPIError(e));
@@ -297,6 +333,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  stopLetuiPoll();
   document.body.classList.remove("is-col-resizing");
 });
 </script>

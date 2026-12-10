@@ -15,6 +15,7 @@ import (
 	"github.com/webapp/go-app/ai-agent/internal/service/fileextract"
 	"github.com/webapp/go-app/ai-agent/internal/service/filegen"
 	"github.com/webapp/go-app/ai-agent/internal/service/intent"
+	"github.com/webapp/go-app/ai-agent/internal/service/letui"
 	"github.com/webapp/go-app/ai-agent/internal/service/llm"
 	"github.com/webapp/go-app/ai-agent/internal/service/rag"
 	"github.com/webapp/go-app/ai-agent/pkg/extract"
@@ -79,6 +80,9 @@ func New(cfg *config.Config, db *gorm.DB, log, accessLog, llmLog *zap.Logger) (*
 	agentSvc := agent.New(db, cfg, rt.Pool, ragSvc, llmLog, bizDB, files)
 	chatSvc.SetLetuiAnalyze(intentSvc.ToolResultJSON)
 	agentSvc.SetLetuiAnalyze(intentSvc.ToolResultJSON)
+	letuiRunner := letui.NewRunner(rt.Pool, llmLog)
+	chatSvc.SetLetuiSubmit(letuiRunner.Submit)
+	agentSvc.SetLetuiSubmit(letuiRunner.Submit)
 	extractor := extract.New(extract.OCRConfig{
 		Enabled:           cfg.OCR.Enabled,
 		TesseractPath:     cfg.OCR.TesseractPath,

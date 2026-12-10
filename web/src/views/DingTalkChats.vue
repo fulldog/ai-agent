@@ -3,7 +3,7 @@
     <PageHero :items="hero" />
 
     <div class="toolbar">
-        <el-form inline @submit.prevent="search">
+      <el-form inline @submit.prevent="search">
         <el-form-item label="名称">
           <el-input
             v-model="nameInput"
@@ -18,6 +18,13 @@
             <el-option label="全部" value="all" />
             <el-option label="群聊" value="group" />
             <el-option label="单聊" value="direct" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="是否支持充值">
+          <el-select v-model="rechargeFilter" style="width: 140px">
+            <el-option label="全部" value="all" />
+            <el-option label="支持" value="yes" />
+            <el-option label="不支持" value="no" />
           </el-select>
         </el-form-item>
         <el-form-item>
@@ -40,30 +47,10 @@
         </el-table-column>
         <el-table-column prop="title" label="名称" min-width="160" show-overflow-tooltip />
         <el-table-column prop="conversation_id" label="群 ID" min-width="220" show-overflow-tooltip />
-        <el-table-column label="数据字典" min-width="280">
+        <el-table-column label="是否支持充值" width="120">
           <template #default="{ row }">
-            <el-tree-select
-              v-model="row.dictionary_document_id"
-              :data="dictionaryTree"
-              filterable
-              clearable
-              check-strictly
-              :render-after-expand="false"
-              placeholder="选择一篇语料"
-              no-data-text="暂无语料文档"
-              no-match-text="没有匹配的语料"
-              popper-class="dict-tree-popper"
-              style="width: 100%"
-              @change="saveDictionary(row)"
-            >
-              <template #default="{ node, data }">
-                <span
-                  class="dict-tree-label"
-                  :class="{ 'is-group': !data.title }"
-                  @click="onDictionaryLabelClick($event, node, data)"
-                >{{ data.title || data.label }}</span>
-              </template>
-            </el-tree-select>
+            <el-tag v-if="row.recharge_enabled" size="small" type="success" effect="light">支持</el-tag>
+            <el-tag v-else size="small" type="info" effect="light">不支持</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="绑定语料库" min-width="280">
@@ -81,24 +68,6 @@
             >
               <el-option v-for="c in corpora" :key="c.id" :label="c.name" :value="c.id" />
             </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column label="上下文条数" width="130">
-          <template #default="{ row }">
-            <el-input
-              :model-value="historyDraft(row)"
-              maxlength="3"
-              placeholder="0"
-              @input="onHistoryInput(row, $event)"
-              @change="saveHistoryLimit(row, $event)"
-            />
-          </template>
-        </el-table-column>
-        <el-table-column label="前置提示词" width="120">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="openPrompt(row)">
-              {{ row.prefix_prompt ? "已设置" : "未设置" }}
-            </el-button>
           </template>
         </el-table-column>
         <el-table-column label="工具" min-width="220">
@@ -119,18 +88,6 @@
                 :label="t.name"
                 :value="t.name"
               />
-            </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column label="回复模式" min-width="220">
-          <template #default="{ row }">
-            <el-select
-              :model-value="row.reply_mode || ''"
-              style="width: 100%"
-              @change="saveReplyMode(row, $event)"
-            >
-              <el-option :label="defaultReplyLabel" value="" />
-              <el-option v-for="opt in replyModeOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
             </el-select>
           </template>
         </el-table-column>
@@ -158,29 +115,93 @@
         <el-table-column label="最近消息" width="180">
           <template #default="{ row }">{{ formatTime(row.last_seen_at) }}</template>
         </el-table-column>
+        <el-table-column label="操作" width="90" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+          </template>
+        </el-table-column>
       </el-table>
     </div>
 
-    <el-dialog v-model="promptOpen" :title="promptTitle" width="560px" destroy-on-close>
-      <p class="prompt-hint">这段文字会放在该群系统提示最前面。留空表示不附加群规则。</p>
-      <el-input
-        v-model="promptDraft"
-        type="textarea"
-        :rows="16"
-        maxlength="4000"
-        show-word-limit
-        placeholder="留空表示不附加群规则"
-      />
+    <el-drawer v-model="editOpen" :title="editTitle" size="480px" destroy-on-close>
+      <el-form v-if="editRow" label-position="top" class="edit-form">
+        <el-form-item label="是否支持充值">
+          <el-switch v-model="editDraft.recharge_enabled" active-text="支持" inactive-text="不支持" />
+        </el-form-item>
+        <template v-if="editDraft.recharge_enabled">
+          <el-form-item label="充值 API" required>
+            <el-input v-model="editDraft.recharge_api" clearable placeholder="https://example.com/recharge" />
+          </el-form-item>
+          <el-form-item label="Token" required>
+            <el-input
+              v-model="editDraft.recharge_token"
+              clearable
+              show-password
+              placeholder="充值接口鉴权 Token"
+            />
+          </el-form-item>
+        </template>
+
+        <el-form-item label="数据字典">
+          <el-tree-select
+            v-model="editDraft.dictionary_document_id"
+            :data="dictionaryTree"
+            filterable
+            clearable
+            check-strictly
+            :render-after-expand="false"
+            placeholder="选择一篇语料"
+            no-data-text="暂无语料文档"
+            no-match-text="没有匹配的语料"
+            popper-class="dict-tree-popper"
+            style="width: 100%"
+          >
+            <template #default="{ node, data }">
+              <span
+                class="dict-tree-label"
+                :class="{ 'is-group': !data.title }"
+                @click="onDictionaryLabelClick($event, node, data)"
+              >{{ data.title || data.label }}</span>
+            </template>
+          </el-tree-select>
+        </el-form-item>
+
+        <el-form-item label="上下文条数">
+          <el-input
+            v-model="editDraft.history_limit_text"
+            maxlength="3"
+            placeholder="0 表示不带历史"
+          />
+        </el-form-item>
+
+        <el-form-item label="前置提示词">
+          <el-input
+            v-model="editDraft.prefix_prompt"
+            type="textarea"
+            :rows="8"
+            maxlength="4000"
+            show-word-limit
+            placeholder="留空表示不附加群规则"
+          />
+        </el-form-item>
+
+        <el-form-item label="回复模式">
+          <el-select v-model="editDraft.reply_mode" style="width: 100%">
+            <el-option :label="defaultReplyLabel" value="" />
+            <el-option v-for="opt in replyModeOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+          </el-select>
+        </el-form-item>
+      </el-form>
       <template #footer>
-        <el-button @click="promptOpen = false">取消</el-button>
-        <el-button type="primary" :loading="promptSaving" @click="savePrompt">保存</el-button>
+        <el-button @click="editOpen = false">取消</el-button>
+        <el-button type="primary" :loading="editSaving" @click="saveEdit">保存</el-button>
       </template>
-    </el-dialog>
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { ChatDotRound, Collection, Link } from "@element-plus/icons-vue";
 import { requestJSON, formatAPIError } from "@/api/client";
@@ -208,6 +229,16 @@ interface DictionaryTreeState {
   collapse: () => void;
 }
 
+interface EditDraft {
+  recharge_enabled: boolean;
+  recharge_api: string;
+  recharge_token: string;
+  dictionary_document_id: string;
+  history_limit_text: string;
+  prefix_prompt: string;
+  reply_mode: string;
+}
+
 const hero: HeroItem[] = [
   { icon: ChatDotRound, title: "钉钉会话", desc: "按群 ID 记录名称，与发言人会话分开", tone: "blue" },
   { icon: Collection, title: "多库绑定", desc: "一个群可绑多个语料库，只在这些库里检索", tone: "green" },
@@ -216,6 +247,7 @@ const hero: HeroItem[] = [
 
 const loading = ref(false);
 const kind = ref<"all" | "group" | "direct">("all");
+const rechargeFilter = ref<"all" | "yes" | "no">("all");
 const nameInput = ref("");
 const nameQuery = ref("");
 const rows = ref<DingTalkChat[]>([]);
@@ -229,28 +261,38 @@ const replyModeOptions = ref<ReplyModeOption[]>([
   { value: "web", label: "同控制台 Agent 薄包装", hint: "与控制台 Agent 页同一套 Run，不预注入检索结果。" },
 ]);
 const globalReplyMode = ref("chat");
-const promptOpen = ref(false);
-const promptSaving = ref(false);
-const promptDraft = ref("");
-const promptRow = ref<DingTalkChat | null>(null);
-const historyDrafts = ref<Record<string, string>>({});
 
-const promptTitle = computed(() => {
-  const name = promptRow.value?.title || "会话";
-  return `前置提示词 · ${name}`;
+const editOpen = ref(false);
+const editSaving = ref(false);
+const editRow = ref<DingTalkChat | null>(null);
+const editDraft = reactive<EditDraft>({
+  recharge_enabled: false,
+  recharge_api: "",
+  recharge_token: "",
+  dictionary_document_id: "",
+  history_limit_text: "",
+  prefix_prompt: "",
+  reply_mode: "",
+});
+
+const editTitle = computed(() => {
+  const name = editRow.value?.title || "会话";
+  return `编辑会话 · ${name}`;
 });
 
 const filtered = computed(() => {
   let list = rows.value;
   if (kind.value === "group") list = list.filter((r) => r.is_group);
   else if (kind.value === "direct") list = list.filter((r) => !r.is_group);
+  if (rechargeFilter.value === "yes") list = list.filter((r) => r.recharge_enabled);
+  else if (rechargeFilter.value === "no") list = list.filter((r) => !r.recharge_enabled);
   const kw = nameQuery.value.trim().toLowerCase();
   if (!kw) return list;
   return list.filter((r) => (r.title || "").toLowerCase().includes(kw));
 });
 
 const emptyText = computed(() =>
-  nameQuery.value.trim() ? "没有匹配的会话" : "暂无钉钉会话，请先在群里 @ 机器人",
+  nameQuery.value.trim() || rechargeFilter.value !== "all" ? "没有匹配的会话" : "暂无钉钉会话，请先在群里 @ 机器人",
 );
 
 const defaultReplyLabel = computed(() => {
@@ -288,8 +330,6 @@ function onDictionaryLabelClick(event: MouseEvent, node: DictionaryTreeState, da
   node.expand();
 }
 
-function noop() {}
-
 function formatTime(v: string): string {
   if (!v) return "-";
   const d = new Date(v);
@@ -311,18 +351,27 @@ function selectedTools(selected: string[]): string[] {
   return out;
 }
 
+function normalizeChat(row: DingTalkChat): DingTalkChat {
+  return {
+    ...row,
+    corpus_ids: row.corpus_ids || [],
+    tools: row.tools || [],
+    dictionary_document_id: row.dictionary_document_id || "",
+    reply_mode: row.reply_mode || "",
+    llm_provider: row.llm_provider || "",
+    llm_model: row.llm_model || "",
+    recharge_enabled: !!row.recharge_enabled,
+    recharge_api: row.recharge_api || "",
+    recharge_token: row.recharge_token || "",
+    prefix_prompt: row.prefix_prompt || "",
+    history_limit: row.history_limit || 0,
+  };
+}
+
 function applyChat(updated: DingTalkChat) {
   const i = rows.value.findIndex((r) => r.id === updated.id);
   if (i < 0) return;
-  rows.value[i] = {
-    ...updated,
-    corpus_ids: updated.corpus_ids || [],
-    tools: updated.tools || [],
-    dictionary_document_id: updated.dictionary_document_id || "",
-    reply_mode: updated.reply_mode || "",
-    llm_provider: updated.llm_provider || "",
-    llm_model: updated.llm_model || "",
-  };
+  rows.value[i] = normalizeChat(updated);
 }
 
 async function load() {
@@ -333,15 +382,7 @@ async function load() {
       requestJSON<{ items: Corpus[] }>("/api/v1/corpora"),
       requestJSON<{ items: AgentTool[] }>("/api/v1/agent/tools"),
     ]);
-    rows.value = (chatRes.items || []).map((r) => ({
-      ...r,
-      corpus_ids: r.corpus_ids || [],
-      tools: r.tools || [],
-      dictionary_document_id: r.dictionary_document_id || "",
-      reply_mode: r.reply_mode || "",
-      llm_provider: r.llm_provider || "",
-      llm_model: r.llm_model || "",
-    }));
+    rows.value = (chatRes.items || []).map(normalizeChat);
     corpora.value = corpusRes.items || [];
     toolCatalog.value = toolRes.items || [];
     dictionaryGroups.value = await loadDictionaryGroups(corpora.value);
@@ -377,81 +418,98 @@ async function loadDictionaryGroups(items: Corpus[]): Promise<DictionaryGroup[]>
   return groups.filter((g) => g.documents.length > 0);
 }
 
-function savedHistoryText(row: DingTalkChat): string {
-  return row.history_limit > 0 ? String(row.history_limit) : "";
+function openEdit(row: DingTalkChat) {
+  editRow.value = row;
+  editDraft.recharge_enabled = !!row.recharge_enabled;
+  editDraft.recharge_api = row.recharge_api || "";
+  editDraft.recharge_token = row.recharge_token || "";
+  editDraft.dictionary_document_id = row.dictionary_document_id || "";
+  editDraft.history_limit_text = row.history_limit > 0 ? String(row.history_limit) : "";
+  editDraft.prefix_prompt = row.prefix_prompt || "";
+  editDraft.reply_mode = row.reply_mode || "";
+  editOpen.value = true;
 }
 
-function historyDraft(row: DingTalkChat): string {
-  if (Object.prototype.hasOwnProperty.call(historyDrafts.value, row.id)) {
-    return historyDrafts.value[row.id];
-  }
-  return savedHistoryText(row);
+function parseHistoryLimit(raw: string): number | null {
+  const text = String(raw ?? "").trim();
+  if (text === "") return 0;
+  if (!/^\d+$/.test(text)) return null;
+  return Number(text);
 }
 
-function onHistoryInput(row: DingTalkChat, value: string) {
-  historyDrafts.value = { ...historyDrafts.value, [row.id]: value };
-}
+async function saveEdit() {
+  const row = editRow.value;
+  if (!row) return;
 
-function clearHistoryDraft(id: string) {
-  if (!Object.prototype.hasOwnProperty.call(historyDrafts.value, id)) return;
-  const next = { ...historyDrafts.value };
-  delete next[id];
-  historyDrafts.value = next;
-}
-
-async function saveHistoryLimit(row: DingTalkChat, value: string | number) {
-  const raw = String(value ?? "").trim();
-  let n = 0;
-  if (raw !== "") {
-    if (!/^\d+$/.test(raw)) {
-      ElMessage.error("上下文条数请填非负整数");
-      clearHistoryDraft(row.id);
-      return;
-    }
-    n = Number(raw);
-  }
-  if (n === (row.history_limit || 0)) {
-    clearHistoryDraft(row.id);
+  const historyLimit = parseHistoryLimit(editDraft.history_limit_text);
+  if (historyLimit === null) {
+    ElMessage.error("上下文条数请填非负整数");
     return;
   }
-  try {
-    const updated = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/history-limit`, {
-      method: "PUT",
-      body: JSON.stringify({ history_limit: n }),
-    });
-    clearHistoryDraft(row.id);
-    applyChat(updated);
-    ElMessage.success("已保存，下一条消息生效");
-  } catch (e) {
-    ElMessage.error(formatAPIError(e));
-    clearHistoryDraft(row.id);
-    await load();
+  if (editDraft.recharge_enabled) {
+    if (!editDraft.recharge_api.trim() || !editDraft.recharge_token.trim()) {
+      ElMessage.error("开启充值时必须填写充值 API 和 Token");
+      return;
+    }
   }
-}
 
-function openPrompt(row: DingTalkChat) {
-  promptRow.value = row;
-  promptDraft.value = row.prefix_prompt || "";
-  promptOpen.value = true;
-}
-
-async function savePrompt() {
-  const row = promptRow.value;
-  if (!row) return;
-  promptSaving.value = true;
+  editSaving.value = true;
   try {
-    const updated = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/prefix`, {
-      method: "PUT",
-      body: JSON.stringify({ prefix_prompt: promptDraft.value }),
-    });
-    const i = rows.value.findIndex((r) => r.id === row.id);
-    if (i >= 0) applyChat(updated);
-    promptOpen.value = false;
+    let latest = row;
+
+    const rechargeChanged =
+      editDraft.recharge_enabled !== !!row.recharge_enabled ||
+      editDraft.recharge_api.trim() !== (row.recharge_api || "") ||
+      editDraft.recharge_token.trim() !== (row.recharge_token || "");
+    if (rechargeChanged) {
+      latest = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/recharge`, {
+        method: "PUT",
+        body: JSON.stringify({
+          recharge_enabled: editDraft.recharge_enabled,
+          recharge_api: editDraft.recharge_api.trim(),
+          recharge_token: editDraft.recharge_token.trim(),
+        }),
+      });
+    }
+
+    const dictID = editDraft.dictionary_document_id || "";
+    if (dictID !== (row.dictionary_document_id || "")) {
+      latest = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/dictionary`, {
+        method: "PUT",
+        body: JSON.stringify({ document_id: dictID }),
+      });
+    }
+
+    if (historyLimit !== (row.history_limit || 0)) {
+      latest = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/history-limit`, {
+        method: "PUT",
+        body: JSON.stringify({ history_limit: historyLimit }),
+      });
+    }
+
+    if ((editDraft.prefix_prompt || "") !== (row.prefix_prompt || "")) {
+      latest = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/prefix`, {
+        method: "PUT",
+        body: JSON.stringify({ prefix_prompt: editDraft.prefix_prompt }),
+      });
+    }
+
+    const replyMode = editDraft.reply_mode || "";
+    if (replyMode !== (row.reply_mode || "")) {
+      latest = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/reply-mode`, {
+        method: "PUT",
+        body: JSON.stringify({ reply_mode: replyMode }),
+      });
+    }
+
+    applyChat(latest);
+    editOpen.value = false;
     ElMessage.success("已保存，下一条消息生效");
   } catch (e) {
     ElMessage.error(formatAPIError(e));
+    await load();
   } finally {
-    promptSaving.value = false;
+    editSaving.value = false;
   }
 }
 
@@ -502,22 +560,6 @@ function llmValue(row: DingTalkChat): string {
   return `${row.llm_provider}::${row.llm_model}`;
 }
 
-async function saveReplyMode(row: DingTalkChat, mode: string) {
-  const next = mode || "";
-  if (next === (row.reply_mode || "")) return;
-  try {
-    const updated = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/reply-mode`, {
-      method: "PUT",
-      body: JSON.stringify({ reply_mode: next }),
-    });
-    applyChat(updated);
-    ElMessage.success("已保存，下一条消息生效");
-  } catch (e) {
-    ElMessage.error(formatAPIError(e));
-    await load();
-  }
-}
-
 async function saveLLM(row: DingTalkChat, value: string | null | undefined) {
   const raw = value || "";
   let provider = "";
@@ -541,29 +583,13 @@ async function saveLLM(row: DingTalkChat, value: string | null | undefined) {
   }
 }
 
-async function saveDictionary(row: DingTalkChat) {
-  const documentID = row.dictionary_document_id || "";
-  row.dictionary_document_id = documentID;
-  try {
-    const updated = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/dictionary`, {
-      method: "PUT",
-      body: JSON.stringify({ document_id: documentID }),
-    });
-    applyChat(updated);
-  } catch (e) {
-    ElMessage.error(formatAPIError(e));
-    await load();
-  }
-}
-
 async function save(row: DingTalkChat) {
   try {
     const updated = await requestJSON<DingTalkChat>(`/api/v1/dingtalk/chats/${row.id}/corpora`, {
       method: "PUT",
       body: JSON.stringify({ corpus_ids: row.corpus_ids || [] }),
     });
-    const i = rows.value.findIndex((r) => r.id === row.id);
-    if (i >= 0) applyChat(updated);
+    applyChat(updated);
   } catch (e) {
     ElMessage.error(formatAPIError(e));
     await load();
@@ -576,10 +602,8 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.prompt-hint {
-  margin: 0 0 12px;
-  color: var(--el-text-color-secondary);
-  line-height: 1.6;
+.edit-form {
+  padding: 0 4px 12px;
 }
 </style>
 

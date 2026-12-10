@@ -7,6 +7,7 @@ import (
 
 	"github.com/webapp/go-app/ai-agent/internal/service/dbconn"
 	"github.com/webapp/go-app/ai-agent/internal/service/filegen"
+	"github.com/webapp/go-app/ai-agent/internal/service/letui"
 	"github.com/webapp/go-app/ai-agent/internal/service/llm"
 )
 
@@ -88,18 +89,64 @@ func (r *Registry) SetFileStore(store *filegen.Store) {
 	r.byName[name] = GenerateFile{Store: store}
 }
 
-// SetLetuiAnalyze 挂上乐推意图分析实现。analyze 为空时保持未就绪。
+func (r *Registry) currentLetui() LetuiAssistant {
+	if r == nil {
+		return LetuiAssistant{}
+	}
+	existing, ok := r.byName[NameLetuiAssistant]
+	if !ok {
+		return LetuiAssistant{}
+	}
+	tool, ok := existing.(LetuiAssistant)
+	if !ok {
+		return LetuiAssistant{}
+	}
+	return tool
+}
+
+func (r *Registry) putLetui(tool LetuiAssistant) {
+	if r == nil {
+		return
+	}
+	if _, ok := r.byName[NameLetuiAssistant]; !ok {
+		r.order = append(r.order, NameLetuiAssistant)
+	}
+	r.byName[NameLetuiAssistant] = tool
+}
+
+// SetLetuiAnalyze 挂上乐推意图分析实现。analyze 为空时保持未就绪。已有的投递函数会保留。
 func (r *Registry) SetLetuiAnalyze(analyze LetuiAnalyzeFunc) {
 	if r == nil || analyze == nil {
 		return
 	}
-	name := NameLetuiAssistant
-	if _, ok := r.byName[name]; !ok {
-		r.byName[name] = LetuiAssistant{Analyze: analyze}
-		r.order = append(r.order, name)
+	tool := r.currentLetui()
+	tool.Analyze = analyze
+	r.putLetui(tool)
+}
+
+// EnsureLetui 在 force 为 true 时保证名单含 letui_assistant。
+func EnsureLetui(names []string, force bool) []string {
+	if !force {
+		return names
+	}
+	for _, n := range names {
+		if n == NameLetuiAssistant {
+			return names
+		}
+	}
+	out := make([]string, 0, len(names)+1)
+	out = append(out, names...)
+	return append(out, NameLetuiAssistant)
+}
+
+// SetLetuiSubmit 挂上二段式任务投递。submit 为空时保持原样。已有的意图分析会保留。
+func (r *Registry) SetLetuiSubmit(submit func(letui.Job) string) {
+	if r == nil || submit == nil {
 		return
 	}
-	r.byName[name] = LetuiAssistant{Analyze: analyze}
+	tool := r.currentLetui()
+	tool.Submit = submit
+	r.putLetui(tool)
 }
 
 type Info struct {

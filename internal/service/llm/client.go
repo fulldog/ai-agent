@@ -44,14 +44,45 @@ type ToolSpecFunc struct {
 }
 
 type ChatRequest struct {
-	Model          string
-	Messages       []Message
-	Temperature    float64
-	MaxTokens      int
-	Tools          []ToolSpec
-	ToolChoice     string
+	Model       string
+	Messages    []Message
+	Temperature float64
+	MaxTokens   int
+	Tools       []ToolSpec
+	// ToolChoice 为 "required"/"auto"/"none"，或 ForceFunction 返回的指定工具对象。
+	ToolChoice     any
 	ResponseFormat string // "" | "json_object" — OpenAI 兼容强制 JSON
 	EnableSearch   bool   // 通义 enable_search：强制联网检索
+}
+
+// ForceFunction 强制模型调用指定工具（OpenAI 兼容 tool_choice）。
+func ForceFunction(name string) any {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	return map[string]any{
+		"type":     "function",
+		"function": map[string]string{"name": name},
+	}
+}
+
+// HasToolChoice 报告请求是否带了强制 tool_choice。
+func HasToolChoice(choice any) bool {
+	return normalizeToolChoice(choice) != nil
+}
+
+func normalizeToolChoice(choice any) any {
+	if choice == nil {
+		return nil
+	}
+	if s, ok := choice.(string); ok {
+		if strings.TrimSpace(s) == "" {
+			return nil
+		}
+		return s
+	}
+	return choice
 }
 
 type ChatResponse struct {
@@ -276,8 +307,8 @@ func (c *Client) buildBody(req ChatRequest, stream bool) map[string]any {
 	}
 	if len(req.Tools) > 0 {
 		body["tools"] = req.Tools
-		if req.ToolChoice != "" {
-			body["tool_choice"] = req.ToolChoice
+		if choice := normalizeToolChoice(req.ToolChoice); choice != nil {
+			body["tool_choice"] = choice
 		}
 	}
 	if req.ResponseFormat == "json_object" {

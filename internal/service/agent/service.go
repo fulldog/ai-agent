@@ -14,6 +14,7 @@ import (
 	"github.com/webapp/go-app/ai-agent/internal/service/agent/tools"
 	"github.com/webapp/go-app/ai-agent/internal/service/dbconn"
 	"github.com/webapp/go-app/ai-agent/internal/service/filegen"
+	"github.com/webapp/go-app/ai-agent/internal/service/letui"
 	"github.com/webapp/go-app/ai-agent/internal/service/llm"
 	"github.com/webapp/go-app/ai-agent/internal/service/llmog"
 	"github.com/webapp/go-app/ai-agent/internal/service/rag"
@@ -62,6 +63,43 @@ func (s *Service) SetLetuiAnalyze(analyze tools.LetuiAnalyzeFunc) {
 	s.registry.SetLetuiAnalyze(analyze)
 }
 
+// SetLetuiSubmit 挂上乐推二段式任务投递。
+func (s *Service) SetLetuiSubmit(submit func(letui.Job) string) {
+	if s == nil || s.registry == nil {
+		return
+	}
+	s.registry.SetLetuiSubmit(submit)
+}
+
+func (s *Service) letuiRequest(in RunInput) *letui.Request {
+	if in.Letui != nil {
+		return letui.BindTurn(in.Letui)
+	}
+	if s == nil || in.ConversationID == nil || *in.ConversationID == uuid.Nil {
+		return nil
+	}
+	conversationID := *in.ConversationID
+	req := letui.ConsoleUnbound(in.Provider, in.Model, func(ctx context.Context, text string) error {
+		return appendAssistantMessage(s.db, conversationID, text)
+	})
+	return letui.BindTurn(req)
+}
+
+func appendAssistantMessage(db *gorm.DB, conversationID uuid.UUID, content string) error {
+	if db == nil || conversationID == uuid.Nil {
+		return fmt.Errorf("会话无效")
+	}
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return fmt.Errorf("消息正文不能为空")
+	}
+	return db.Create(&model.Message{
+		ConversationID: conversationID,
+		Role:           "assistant",
+		Content:        content,
+	}).Error
+}
+
 type RunInput struct {
 	ConversationID *uuid.UUID
 	UID            string
@@ -92,6 +130,10 @@ type RunInput struct {
 	RequireTool bool
 	RequestID   string
 	Stream      bool
+	// Letui 钉钉群充值上下文。为空且带了会话时，按未绑定群充值配置走二段式。
+	Letui *letui.Request
+	// ForceLetui 为 true 时首轮强制调用 letui_assistant（群开启充值）。
+	ForceLetui bool
 }
 
 type RunResult struct {
@@ -142,6 +184,7 @@ func (s *Service) Run(ctx context.Context, in RunInput, emit func(Event) error) 
 	} else {
 		toolNames = tools.MergeNames(defaults, in.Tools)
 	}
+	toolNames = tools.EnsureLetui(toolNames, in.ForceLetui)
 
 	var history []model.Message
 	if in.ConversationID != nil {
@@ -203,7 +246,13 @@ func (s *Service) Run(ctx context.Context, in RunInput, emit func(Event) error) 
 		RAG:         s.rag,
 		Dictionary:  in.Dictionary,
 		RequestID:   in.RequestID,
+		Letui:       s.letuiRequest(in),
 	}
+	defer func() {
+		if toolEnv.Letui != nil {
+			toolEnv.Letui.ReleaseOwned()
+		}
+	}()
 	if in.ConversationID != nil {
 		conversationID := *in.ConversationID
 		toolEnv.SaveSQL = func(sqlText string) {
@@ -241,9 +290,9 @@ func (s *Service) Run(ctx context.Context, in RunInput, emit func(Event) error) 
 		// 有可用摘录时不强制调用。摘录为空且挂了 dbconn 时才强制，避免业务问题不查库。
 		// web 模式 RequireTool：摘录故意不注入，只要挂了工具就强制首轮调用。
 		allowClarify := in.PrefixSkipsQuery || in.SkipRAG
-		forceTool := !usedTool && ForceFirstToolCall(toolSpecs, in.RAGHits, in.Input, allowClarify, in.RequireTool)
+		forceTool := !usedTool && ForceFirstToolCall(toolSpecs, in.RAGHits, in.Input, allowClarify, in.RequireTool, in.ForceLetui)
 		if forceTool {
-			chatReq.ToolChoice = "required"
+			chatReq.ToolChoice = FirstToolChoice(toolSpecs, in.ForceLetui)
 		}
 		// 强制调用时不把正文 delta 推到钉钉：否则「未启用工具」会先刷到卡片。
 		suppressDelta := forceTool
@@ -258,10 +307,10 @@ func (s *Service) Run(ctx context.Context, in RunInput, emit func(Event) error) 
 		} else {
 			resp, err = client.Chat(ctx, chatReq)
 		}
-		// 部分网关不支持 tool_choice=required，回退为 auto。
-		if err != nil && chatReq.ToolChoice == "required" {
-			s.llmLog.Warn("retry agent step without tool_choice=required", zap.Error(err))
-			chatReq.ToolChoice = ""
+		// 部分网关不支持强制 tool_choice，回退为 auto。
+		if err != nil && llm.HasToolChoice(chatReq.ToolChoice) {
+			s.llmLog.Warn("retry agent step without tool_choice", zap.Error(err))
+			chatReq.ToolChoice = nil
 			if in.Stream {
 				resp, err = client.ChatStream(ctx, chatReq, streamEmit)
 			} else {
@@ -386,6 +435,9 @@ func (s *Service) Run(ctx context.Context, in RunInput, emit func(Event) error) 
 		} else {
 			messageID = asst.ID
 		}
+	}
+	if toolEnv.Letui != nil {
+		toolEnv.Letui.ReleaseOwned()
 	}
 	metrics.AgentRuns.WithLabelValues("succeeded").Inc()
 	if emit != nil {

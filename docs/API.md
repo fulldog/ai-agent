@@ -376,7 +376,7 @@ JSON 请求体也可用：`content`（正文）+ `fields` / `message`（不走�
 
 **响应** `200`：最终文本、`run_id`、`steps` 摘要、`usage`。
 
-`tools` 是本次请求选择的工具；若配置了 `agent.default_tools`，运行时与其取并集。两者都为空时 Agent 退化为普通模型调用，不会报“无工具”错误。`generate_file` 生成 Excel，并在回复里给出 `GET /api/v1/exports/{id}` 下载链接（无需 API Key；`server.public_base_url` 决定链接前缀）。`from_query=true` 时直接写入本次 `dbconn` query 的全部行。可选 `dbconn`（独立 MySQL 业务库：先 `schema` 对照表/列注释，再只读 `query`）。`letui_assistant` 是乐推充值小助手：把充值/退币/转账等原文交给意图分析，返回 `{code,msg,data}`；挂上后遇到这类消息会首轮强制调用。运行开始时会按问题检索语料并注入 system；有摘录时按其中流程追问或调工具。未配置 `dbconn.dsn` 或环境变量 `BIZ_DATABASE_URL` 时该工具不会注册。`dbconn.ssh.enabled` / `BIZ_SSH_ENABLED` 为 SSH 开关。打开后用用户名密码（`ssh.user` / `ssh.password` 或 `BIZ_SSH_USER` / `BIZ_SSH_PASSWORD`）经隧道连接，并自动保活、断线重连。未传 `rag.corpus_id` 时检索全部语料。
+`tools` 是本次请求选择的工具；若配置了 `agent.default_tools`，运行时与其取并集。两者都为空时 Agent 退化为普通模型调用，不会报“无工具”错误。`generate_file` 生成 Excel，并在回复里给出 `GET /api/v1/exports/{id}` 下载链接（无需 API Key；`server.public_base_url` 决定链接前缀）。`from_query=true` 时直接写入本次 `dbconn` query 的全部行。可选 `dbconn`（独立 MySQL 业务库：先 `schema` 对照表/列注释，再只读 `query`）。`letui_assistant` 是乐推充值小助手：把充值/退币/转账等原文交给意图分析。`code=0` 时立刻返回 `phase=accepted` 的受理回执，并按钉钉群档案上的充值开关、地址和 Token 在后台调用充值接口（最长约 5 分钟），润色后再写第二条助手消息；没有群配置时第二段说明未绑定。`code=1` 仍是单次回复。挂上后遇到这类消息会首轮强制调用。没有全局 `letui` 配置。进程重启会丢掉尚未完成的内存任务。运行开始时会按问题检索语料并注入 system；有摘录时按其中流程追问或调工具。未配置 `dbconn.dsn` 或环境变量 `BIZ_DATABASE_URL` 时该工具不会注册。`dbconn.ssh.enabled` / `BIZ_SSH_ENABLED` 为 SSH 开关。打开后用用户名密码（`ssh.user` / `ssh.password` 或 `BIZ_SSH_USER` / `BIZ_SSH_PASSWORD`）经隧道连接，并自动保活、断线重连。未传 `rag.corpus_id` 时检索全部语料。
 
 ### POST `/api/v1/agent/runs/stream`
 
@@ -611,6 +611,18 @@ multipart 附件缓存见 [EXTRACT.md](./EXTRACT.md)、[DB_SCHEMA.md](./DB_SCHEM
 }
 ```
 
+### PUT `/api/v1/dingtalk/chats/:id/recharge`
+
+保存该群是否开启充值，以及充值接口地址和 Token。乐推充值小助手的第二段回复只读这里，不读全局配置。开启时地址和 Token 都不能空。关闭时可以保留或清空已填内容。档案不存在 → `404`。
+
+```json
+{
+  "recharge_enabled": true,
+  "recharge_api": "https://example.com/recharge",
+  "recharge_token": "secret"
+}
+```
+
 ### PUT `/api/v1/dingtalk/chats/:id/tools`
 
 保存该群要使用的工具，空数组表示不挂任何工具。未注册的工具名 → `400`；档案不存在 → `404`。回复时只使用这里保存的名单，不并入 `agent.default_tools` 或 `chat.tools`。
@@ -733,7 +745,7 @@ Query：`limit`、`offset`、`request_id`、`conversation_id`、`agent_run_id`�
 | Logs | GET | `/api/v1/logs/requests` | 是 |
 | Token Stats | GET | `/api/v1/stats/tokens` | 是 |
 
-钉钉群机器人收消息仍走进程内 Stream，详见 [DINGTALK.md](./DINGTALK.md)。会话 `uid` 为钉钉 `senderStaffId`，`channel=dingtalk`。群档案与语料绑定见上节 `/api/v1/dingtalk/chats`。`dingtalk.reply_mode` 是启动默认值：`chat`（`CompleteStream`）、`agent`（钉钉预检索后的 `Agent.Run`）、`web`（与 `/agent/runs` 同一套薄包装，不预注入 hits）。控制台概览通过 `/api/v1/dingtalk/reply-mode` 覆盖后写入 `app_settings`，优先于配置文件。`agent` / `web` 均写入 `agent_runs`。
+钉钉群机器人收消息仍走进程内 Stream，详见 [DINGTALK.md](./DINGTALK.md)。会话 `uid` 优先钉钉 `senderStaffId`，为空时用 `senderUnionId`，`channel=dingtalk`。群档案与语料绑定见上节 `/api/v1/dingtalk/chats`。`dingtalk.reply_mode` 是启动默认值：`chat`（`CompleteStream`）、`agent`（钉钉预检索后的 `Agent.Run`）、`web`（与 `/agent/runs` 同一套薄包装，不预注入 hits）。控制台概览通过 `/api/v1/dingtalk/reply-mode` 覆盖后写入 `app_settings`，优先于配置文件。`agent` / `web` 均写入 `agent_runs`。
 
 ---
 

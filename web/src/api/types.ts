@@ -95,6 +95,9 @@ export interface DingTalkChat {
   reply_mode: string;
   llm_provider: string;
   llm_model: string;
+  recharge_enabled: boolean;
+  recharge_api: string;
+  recharge_token: string;
   dictionary_document_id: string;
   corpus_ids: string[];
   corpora: { id: string; name: string }[];

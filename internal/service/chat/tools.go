@@ -11,6 +11,7 @@ import (
 	"github.com/webapp/go-app/ai-agent/internal/model"
 	"github.com/webapp/go-app/ai-agent/internal/service/agent"
 	"github.com/webapp/go-app/ai-agent/internal/service/agent/tools"
+	"github.com/webapp/go-app/ai-agent/internal/service/letui"
 	"github.com/webapp/go-app/ai-agent/internal/service/llm"
 	"github.com/webapp/go-app/ai-agent/internal/service/llmog"
 	"github.com/webapp/go-app/ai-agent/internal/service/rag"
@@ -77,13 +78,35 @@ func (s *Service) toolEnv(in CompleteInput, conv *model.Conversation) *tools.Env
 			}
 		}
 	}
+	env.Letui = s.letuiRequest(in, conv)
 	return env
+}
+
+func (s *Service) letuiRequest(in CompleteInput, conv *model.Conversation) *letui.Request {
+	req := in.Letui
+	if req == nil {
+		if conv == nil || conv.ID == uuid.Nil {
+			return nil
+		}
+		conversationID := conv.ID
+		req = letui.ConsoleUnbound(in.Provider, in.Model, func(ctx context.Context, text string) error {
+			return s.AppendAssistant(conversationID, text)
+		})
+	}
+	return letui.BindTurn(req)
+}
+
+func releaseLetui(env *tools.Env) {
+	if env == nil || env.Letui == nil {
+		return
+	}
+	env.Letui.ReleaseOwned()
 }
 
 // toolLoop 执行「LLM → 工具 → LLM」循环，直到模型不再请求工具或用完工具轮数。
 // onDelta 非 nil 时走流式。返回最后一轮响应，token 为各轮累计值。
-func (s *Service) toolLoop(ctx context.Context, in CompleteInput, call callContext, msgs []llm.Message, hits []rag.Hit, onDelta func(string) error) (*llm.ChatResponse, error) {
-	specs := s.toolSpecs(in.Tools, in.ToolsOnly)
+func (s *Service) toolLoop(ctx context.Context, in CompleteInput, call callContext, msgs []llm.Message, hits []rag.Hit, onDelta func(string) error) (*llm.ChatResponse, *tools.Env, error) {
+	specs := s.toolSpecs(tools.EnsureLetui(in.Tools, in.ForceLetui), in.ToolsOnly)
 	rounds := 1
 	if len(specs) > 0 {
 		rounds = s.maxToolSteps() + 1 // 最后一轮不带工具，强制模型给出回答
@@ -99,9 +122,9 @@ func (s *Service) toolLoop(ctx context.Context, in CompleteInput, call callConte
 		forceTool := false
 		if round < rounds-1 {
 			req.Tools = specs
-			forceTool = !usedTool && agent.ForceFirstToolCall(specs, hits, in.Message, allowClarify, false)
+			forceTool = !usedTool && agent.ForceFirstToolCall(specs, hits, in.Message, allowClarify, false, in.ForceLetui)
 			if forceTool {
-				req.ToolChoice = "required"
+				req.ToolChoice = agent.FirstToolChoice(specs, in.ForceLetui)
 			}
 		}
 		start := time.Now()
@@ -119,9 +142,9 @@ func (s *Service) toolLoop(ctx context.Context, in CompleteInput, call callConte
 		} else {
 			resp, err = call.client.Chat(ctx, req)
 		}
-		if err != nil && req.ToolChoice == "required" {
-			s.llmLog.Warn("retry chat tool round without tool_choice=required", zap.Error(err))
-			req.ToolChoice = ""
+		if err != nil && llm.HasToolChoice(req.ToolChoice) {
+			s.llmLog.Warn("retry chat tool round without tool_choice", zap.Error(err))
+			req.ToolChoice = nil
 			if onDelta != nil {
 				resp, err = call.client.ChatStream(ctx, req, streamCB)
 			} else {
@@ -134,7 +157,7 @@ func (s *Service) toolLoop(ctx context.Context, in CompleteInput, call callConte
 		}
 		s.logRound(in, call, msgs, resp, err, onDelta != nil, round, len(req.Tools), start)
 		if err != nil {
-			return nil, err
+			return nil, env, err
 		}
 		last = resp
 		if len(resp.ToolCalls) == 0 {
@@ -157,7 +180,7 @@ func (s *Service) toolLoop(ctx context.Context, in CompleteInput, call callConte
 	}
 
 	if last == nil {
-		return nil, fmt.Errorf("模型未返回内容")
+		return nil, env, fmt.Errorf("模型未返回内容")
 	}
 	out := *last
 	out.PromptTokens = promptTokens
@@ -169,7 +192,7 @@ func (s *Service) toolLoop(ctx context.Context, in CompleteInput, call callConte
 		)
 		out.Content = agent.ToolEvasionFallback
 	}
-	return &out, nil
+	return &out, env, nil
 }
 
 func (s *Service) logRound(in CompleteInput, call callContext, msgs []llm.Message, resp *llm.ChatResponse, callErr error, stream bool, round, toolCount int, start time.Time) {

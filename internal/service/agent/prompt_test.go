@@ -94,26 +94,41 @@ func TestForceFirstToolCall(t *testing.T) {
 	search := []llm.ToolSpec{{Function: llm.ToolSpecFunc{Name: "knowledge_search"}}}
 	letui := []llm.ToolSpec{{Function: llm.ToolSpecFunc{Name: "letui_assistant"}}}
 	hits := []rag.Hit{{Content: "供应商付款须先问标签"}}
-	if ForceFirstToolCall(db, hits, "随便问问", false, false) {
+	if ForceFirstToolCall(db, hits, "随便问问", false, false, false) {
 		t.Fatal("usable hits should not force dbconn")
 	}
-	if !ForceFirstToolCall(db, nil, "随便问问", false, false) {
+	if !ForceFirstToolCall(db, nil, "随便问问", false, false, false) {
 		t.Fatal("empty hits with dbconn should force")
 	}
-	if ForceFirstToolCall(search, nil, "随便问问", false, false) {
+	if ForceFirstToolCall(search, nil, "随便问问", false, false, false) {
 		t.Fatal("knowledge search alone should not force")
 	}
-	if ForceFirstToolCall(db, nil, "随便问问", true, false) {
+	if ForceFirstToolCall(db, nil, "随便问问", true, false, false) {
 		t.Fatal("allowClarify skips the force")
 	}
-	if !ForceFirstToolCall(search, hits, "随便问问", false, true) {
+	if !ForceFirstToolCall(search, hits, "随便问问", false, true, false) {
 		t.Fatal("requireAny forces any mounted tool")
 	}
-	if !ForceFirstToolCall(letui, hits, "12345678充100", true, false) {
+	if !ForceFirstToolCall(letui, hits, "12345678充100", true, false, false) {
 		t.Fatal("letui op should force even with allowClarify")
 	}
-	if ForceFirstToolCall(letui, hits, "今天天气怎么样", false, false) {
+	if ForceFirstToolCall(letui, hits, "今天天气怎么样", false, false, false) {
 		t.Fatal("non-letui text should not force letui")
+	}
+	if !ForceFirstToolCall(letui, hits, "今天天气怎么样", true, false, true) {
+		t.Fatal("forceLetui should force even for ordinary text")
+	}
+	choice := FirstToolChoice(letui, true)
+	m, ok := choice.(map[string]any)
+	if !ok {
+		t.Fatalf("choice type %T", choice)
+	}
+	fn, _ := m["function"].(map[string]string)
+	if fn["name"] != "letui_assistant" {
+		t.Fatalf("choice %#v", choice)
+	}
+	if s, ok := FirstToolChoice(search, true).(string); !ok || s != "required" {
+		t.Fatal("without letui tool, fall back to required")
 	}
 }
 

@@ -46,7 +46,8 @@ query 会在执行前按该字典预检并修正表名和列名；预检失败�
 	// LetuiRules 挂了 letui_assistant 时追加。
 	LetuiRules = `【乐推充值小助手】
 用户消息涉及充值、退币、转账、授权、封停、查余额、复制账户时，必须先调用 letui_assistant，把用户原文传入 text，不要自行拆账户或金额。
-工具返回 JSON：code=0 时把 msg 原样回复用户；code=1 时若 msg 已是完整回答也可直接用，否则再按普通问题作答。
+工具返回 JSON：phase=accepted 时把 msg 原样回复用户。这只是受理回执，不要等待三方结果，也不要编造到账或失败。
+code=1 时若 msg 已是完整回答也可直接用，否则再按普通问题作答。
 不要用 dbconn 或知识库代替本工具。`
 )
 
@@ -55,12 +56,16 @@ func requireFirstTool(hits []rag.Hit) bool {
 }
 
 // ForceFirstToolCall 报告本步是否应强制 function call。
-// 挂了 letui_assistant 且原文像乐推账户操作时，始终强制（不受「不要查库」影响）。
+// forceLetui：群开启充值时强制调 letui_assistant（不受「不要查库」影响）。
+// 挂了 letui_assistant 且原文像乐推账户操作时，始终强制。
 // requireAny 为 true 时，只要挂了工具就强制（钉钉 web 不预注入摘录，要模型自己检索）。
 // 否则只在没有可用摘录、且挂了 dbconn 时强制；原文要求不要查库或本轮跳过检索时不强制查库。
-func ForceFirstToolCall(specs []llm.ToolSpec, hits []rag.Hit, userMsg string, allowClarify, requireAny bool) bool {
+func ForceFirstToolCall(specs []llm.ToolSpec, hits []rag.Hit, userMsg string, allowClarify, requireAny, forceLetui bool) bool {
 	if len(specs) == 0 {
 		return false
+	}
+	if forceLetui && hasTool(specs, "letui_assistant") {
+		return true
 	}
 	if requireAny {
 		return true
@@ -75,6 +80,14 @@ func ForceFirstToolCall(specs []llm.ToolSpec, hits []rag.Hit, userMsg string, al
 		return false
 	}
 	return hasTool(specs, "dbconn")
+}
+
+// FirstToolChoice 首轮强制时的 tool_choice：开启充值时钉死 letui_assistant，否则 required。
+func FirstToolChoice(specs []llm.ToolSpec, forceLetui bool) any {
+	if forceLetui && hasTool(specs, "letui_assistant") {
+		return llm.ForceFunction("letui_assistant")
+	}
+	return "required"
 }
 
 func hasTool(specs []llm.ToolSpec, name string) bool {

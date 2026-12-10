@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/webapp/go-app/ai-agent/internal/model"
 	"github.com/webapp/go-app/ai-agent/internal/service/agent"
+	agenttools "github.com/webapp/go-app/ai-agent/internal/service/agent/tools"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -30,6 +31,9 @@ type ChatItem struct {
 	ReplyMode            string        `json:"reply_mode"`
 	LLMProvider          string        `json:"llm_provider"`
 	LLMModel             string        `json:"llm_model"`
+	RechargeEnabled      bool          `json:"recharge_enabled"`
+	RechargeAPI          string        `json:"recharge_api"`
+	RechargeToken        string        `json:"recharge_token"`
 	DictionaryDocumentID string        `json:"dictionary_document_id"`
 	CorpusIDs            []uuid.UUID   `json:"corpus_ids"`
 	Corpora              []CorpusBrief `json:"corpora"`
@@ -480,6 +484,9 @@ var ErrUnknownLLM = errors.New("unknown llm provider")
 // ErrInvalidLLMModel 厂商与模型必须同时填写，且模型 id 只含允许的字符。
 var ErrInvalidLLMModel = errors.New("invalid llm model")
 
+// ErrRechargeConfig 开启充值时必须填写充值 API 与 Token。
+var ErrRechargeConfig = errors.New("recharge api and token required")
+
 var llmModelID = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,128}$`)
 
 // SetChatLLM 保存该会话使用的厂商和模型。两者都空则恢复默认。
@@ -503,6 +510,34 @@ func (b *Bot) SetChatLLM(id uuid.UUID, provider, modelName string) (*ChatItem, e
 	}
 	chat.LLMProvider = provider
 	chat.LLMModel = modelName
+	item := toChatItem(chat, b.corporaForChat(id))
+	return &item, nil
+}
+
+// SetChatRecharge 保存该会话是否支持充值及充值 API/Token。关闭时保留已填地址与 Token。
+func (b *Bot) SetChatRecharge(id uuid.UUID, enabled bool, apiURL, token string) (*ChatItem, error) {
+	if b == nil || b.db == nil {
+		return nil, fmt.Errorf("database not configured")
+	}
+	apiURL = strings.TrimSpace(apiURL)
+	token = strings.TrimSpace(token)
+	if enabled && (apiURL == "" || token == "") {
+		return nil, ErrRechargeConfig
+	}
+	var chat model.DingTalkChat
+	if err := b.db.First(&chat, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+	if err := b.db.Model(&chat).Updates(map[string]any{
+		"recharge_enabled": enabled,
+		"recharge_api":     apiURL,
+		"recharge_token":   token,
+	}).Error; err != nil {
+		return nil, err
+	}
+	chat.RechargeEnabled = enabled
+	chat.RechargeAPI = apiURL
+	chat.RechargeToken = token
 	item := toChatItem(chat, b.corporaForChat(id))
 	return &item, nil
 }
@@ -636,6 +671,33 @@ func (b *Bot) chatTools(conversationID string) []string {
 	return decodeTools(row.Tools)
 }
 
+// chatRechargeEnabled 读群档案「是否支持充值」。开启时首轮强制 letui_assistant。
+func (b *Bot) chatRechargeEnabled(conversationID string) bool {
+	if b == nil || b.db == nil {
+		return false
+	}
+	cid := strings.TrimSpace(conversationID)
+	if cid == "" {
+		return false
+	}
+	var row model.DingTalkChat
+	err := b.db.Select("recharge_enabled").Where("conversation_id = ?", cid).First(&row).Error
+	if err != nil {
+		return false
+	}
+	return row.RechargeEnabled
+}
+
+// chatToolsForTurn 本轮工具名单；开启充值时自动挂上 letui_assistant。
+func (b *Bot) chatToolsForTurn(conversationID string) (names []string, forceLetui bool) {
+	names = b.chatTools(conversationID)
+	forceLetui = b.chatRechargeEnabled(conversationID)
+	if forceLetui {
+		names = agenttools.EnsureLetui(names, true)
+	}
+	return names, forceLetui
+}
+
 func encodeTools(names []string) (string, error) {
 	if len(names) == 0 {
 		return "", nil
@@ -698,6 +760,9 @@ func toChatItem(row model.DingTalkChat, corpora []model.Corpus) ChatItem {
 		ReplyMode:            row.ReplyMode,
 		LLMProvider:          row.LLMProvider,
 		LLMModel:             row.LLMModel,
+		RechargeEnabled:      row.RechargeEnabled,
+		RechargeAPI:          row.RechargeAPI,
+		RechargeToken:        row.RechargeToken,
 		DictionaryDocumentID: dictionaryDocumentID(row.DictionaryDocumentID),
 		CorpusIDs:            ids,
 		Corpora:              briefs,

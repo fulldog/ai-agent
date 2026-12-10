@@ -16,6 +16,7 @@ import (
 	"github.com/webapp/go-app/ai-agent/internal/service/agent/tools"
 	"github.com/webapp/go-app/ai-agent/internal/service/dbconn"
 	"github.com/webapp/go-app/ai-agent/internal/service/filegen"
+	"github.com/webapp/go-app/ai-agent/internal/service/letui"
 	"github.com/webapp/go-app/ai-agent/internal/service/llm"
 	"github.com/webapp/go-app/ai-agent/internal/service/llmog"
 	"github.com/webapp/go-app/ai-agent/internal/service/rag"
@@ -50,6 +51,37 @@ func (s *Service) SetLetuiAnalyze(analyze tools.LetuiAnalyzeFunc) {
 		return
 	}
 	s.registry.SetLetuiAnalyze(analyze)
+}
+
+// SetLetuiSubmit 挂上乐推二段式任务投递。
+func (s *Service) SetLetuiSubmit(submit func(letui.Job) string) {
+	if s == nil || s.registry == nil {
+		return
+	}
+	s.registry.SetLetuiSubmit(submit)
+}
+
+// AppendAssistant 往会话追加一条助手消息，供乐推第二段回执落库。
+func (s *Service) AppendAssistant(conversationID uuid.UUID, content string) error {
+	if s == nil {
+		return fmt.Errorf("会话无效")
+	}
+	return appendAssistantMessage(s.db, conversationID, content)
+}
+
+func appendAssistantMessage(db *gorm.DB, conversationID uuid.UUID, content string) error {
+	if db == nil || conversationID == uuid.Nil {
+		return fmt.Errorf("会话无效")
+	}
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return fmt.Errorf("消息正文不能为空")
+	}
+	return db.Create(&model.Message{
+		ConversationID: conversationID,
+		Role:           "assistant",
+		Content:        content,
+	}).Error
 }
 
 type CreateConversationInput struct {
@@ -362,6 +394,10 @@ type CompleteInput struct {
 	HistoryLimit  *int
 	RequestID     string
 	LogLLMRequest func(provider, model string, messages []llm.Message)
+	// Letui 钉钉群充值上下文。为空且本轮有会话时，按未绑定群充值配置走二段式。
+	Letui *letui.Request
+	// ForceLetui 为 true 时首轮强制调用 letui_assistant（群开启充值）。
+	ForceLetui bool
 }
 
 type CompleteResult struct {
@@ -385,22 +421,25 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*CompleteResu
 		in.LogLLMRequest(providerName, modelName, llmMsgs)
 	}
 	call := callContext{conv: conv, client: client, provider: providerName, model: modelName}
-	resp, err := s.toolLoop(ctx, in, call, llmMsgs, hits, nil)
+	resp, env, err := s.toolLoop(ctx, in, call, llmMsgs, hits, nil)
 	if llm.IsInspectionFailed(err) && (s.wantRAG(in) || len(in.RAGHits) > 0) {
 		s.llmLog.Warn("retry llm without rag after content inspection")
+		releaseLetui(env)
 		retry := in
 		retry.RAGEnabled = false
 		retry.RAGExplicit = true
 		retry.RAGHits = nil
 		if _, _, retryMsgs, retryHits, perr := s.prepare(ctx, retry); perr == nil {
-			resp, err = s.toolLoop(ctx, retry, call, retryMsgs, retryHits, nil)
+			resp, env, err = s.toolLoop(ctx, retry, call, retryMsgs, retryHits, nil)
 		}
 	}
 	if err != nil {
+		releaseLetui(env)
 		return nil, err
 	}
 	userMsg := model.Message{ConversationID: conv.ID, Role: "user", Content: in.Message}
 	if err := s.db.Create(&userMsg).Error; err != nil {
+		releaseLetui(env)
 		return nil, err
 	}
 	pt, ct := resp.PromptTokens, resp.CompletionTokens
@@ -412,8 +451,10 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*CompleteResu
 		TokenCompletion: &ct,
 	}
 	if err := s.db.Create(&asst).Error; err != nil {
+		releaseLetui(env)
 		return nil, err
 	}
+	releaseLetui(env)
 	return &CompleteResult{
 		ConversationID:   conv.ID,
 		MessageID:        asst.ID,
@@ -443,18 +484,20 @@ func (s *Service) CompleteStream(ctx context.Context, in CompleteInput, onDelta 
 		onDelta = func(string) error { return nil }
 	}
 	call := callContext{conv: conv, client: client, provider: providerName, model: modelName}
-	resp, err := s.toolLoop(ctx, in, call, llmMsgs, hits, onDelta)
+	resp, env, err := s.toolLoop(ctx, in, call, llmMsgs, hits, onDelta)
 	if llm.IsInspectionFailed(err) && (s.wantRAG(in) || len(in.RAGHits) > 0) {
 		s.llmLog.Warn("retry llm stream without rag after content inspection")
+		releaseLetui(env)
 		retry := in
 		retry.RAGEnabled = false
 		retry.RAGExplicit = true
 		retry.RAGHits = nil
 		if _, _, retryMsgs, retryHits, perr := s.prepare(ctx, retry); perr == nil {
-			resp, err = s.toolLoop(ctx, retry, call, retryMsgs, retryHits, onDelta)
+			resp, env, err = s.toolLoop(ctx, retry, call, retryMsgs, retryHits, onDelta)
 		}
 	}
 	if err != nil {
+		releaseLetui(env)
 		return nil, err
 	}
 	pt, ct := resp.PromptTokens, resp.CompletionTokens
@@ -467,8 +510,10 @@ func (s *Service) CompleteStream(ctx context.Context, in CompleteInput, onDelta 
 		TokenCompletion: &ct,
 	}
 	if err := s.db.Create(&asst).Error; err != nil {
+		releaseLetui(env)
 		return nil, err
 	}
+	releaseLetui(env)
 	return &CompleteResult{
 		ConversationID:   conv.ID,
 		MessageID:        asst.ID,

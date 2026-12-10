@@ -69,8 +69,8 @@ func (s *Service) retryAfterEvasion(
 	} else {
 		resp, err = client.Chat(ctx, chatReq)
 	}
-	if err != nil && chatReq.ToolChoice == "required" {
-		chatReq.ToolChoice = ""
+	if err != nil && llm.HasToolChoice(chatReq.ToolChoice) {
+		chatReq.ToolChoice = nil
 		if in.Stream {
 			resp, err = client.ChatStream(ctx, chatReq, func(ev llm.StreamEvent) error { return nil })
 		} else {

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/webapp/go-app/ai-agent/internal/service/letui"
 	"github.com/webapp/go-app/ai-agent/internal/service/llm"
 )
 
@@ -19,6 +20,8 @@ type LetuiAnalyzeFunc func(ctx context.Context, text, requestID string) (string,
 // LetuiAssistant 包装意图分析：充值、退币、转账、授权、封停、查余额、复制账户。
 type LetuiAssistant struct {
 	Analyze LetuiAnalyzeFunc
+	// Submit 受理成功后投递后台任务。为空时不进入二段式。
+	Submit func(letui.Job) string
 }
 
 func (LetuiAssistant) Name() string { return NameLetuiAssistant }
@@ -29,7 +32,7 @@ func (LetuiAssistant) Spec() llm.ToolSpec {
 		Function: llm.ToolSpecFunc{
 			Name: NameLetuiAssistant,
 			Description: "乐推充值小助手。用户消息涉及充值、退币、转账、授权、封停、查余额、复制账户时必须调用；" +
-				"把原文交给工具解析操作意图，不要自行拆账户或金额。",
+				"把原文交给工具解析操作意图，不要自行拆账户或金额。解析成功时立刻返回受理回执，不要等待外部充值结果。",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -73,7 +76,62 @@ func (t LetuiAssistant) Exec(ctx context.Context, args json.RawMessage, env *Env
 	if out == "" {
 		return "", fmt.Errorf("意图分析无结果")
 	}
-	return out, nil
+	return t.accept(out, env), nil
+}
+
+// accept 仅在 code=0 且本轮已注入二段式时改写成受理回执，并投递后台任务。
+func (t LetuiAssistant) accept(raw string, env *Env) string {
+	if t.Submit == nil || env == nil || env.Letui == nil {
+		return raw
+	}
+	var parsed struct {
+		Code int             `json:"code"`
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil || parsed.Code != 0 {
+		return raw
+	}
+	keyword := letuiKeywordOf(parsed.Data)
+	req := env.Letui
+	jobID := t.Submit(letui.Job{
+		RequestID: env.RequestID,
+		Keyword:   keyword,
+		Data:      parsed.Data,
+		Endpoint:  req.Endpoint,
+		Provider:  req.Provider,
+		Model:     req.Model,
+		Deliver:   req.Deliver,
+		Wait:      req.Wait,
+	})
+	data := parsed.Data
+	if !json.Valid(data) {
+		data = []byte("[]")
+	}
+	body, err := json.Marshal(map[string]any{
+		"code":   0,
+		"phase":  "accepted",
+		"msg":    letui.AckText(keyword),
+		"job_id": jobID,
+		"data":   json.RawMessage(data),
+	})
+	if err != nil {
+		return raw
+	}
+	return string(body)
+}
+
+func letuiKeywordOf(raw json.RawMessage) string {
+	var items []struct {
+		KeyWordTypeStr string `json:"KeyWordTypeStr"`
+	}
+	if json.Unmarshal(raw, &items) == nil {
+		for _, item := range items {
+			if keyword := strings.TrimSpace(item.KeyWordTypeStr); keyword != "" {
+				return keyword
+			}
+		}
+	}
+	return "充值"
 }
 
 var (

@@ -270,10 +270,7 @@ func (b *Bot) onMessage(parent context.Context, data *botCallback) {
 
 func (b *Bot) beginMentionTrace(data *botCallback) *msgTrace {
 	tr := newMsgTrace(data)
-	uid := ""
-	if data != nil {
-		uid = strings.TrimSpace(data.SenderStaffID)
-	}
+	uid := senderUID(data)
 	tr.uid = uid
 	b.recordReceive(tr, data, uid)
 	return tr
@@ -296,7 +293,7 @@ func (b *Bot) ensureMentionLogged(data *botCallback) {
 // recordSkip 记录未进入正式处理链路的入站消息（仍须有请求日志与群档案）。
 func (b *Bot) recordSkip(data *botCallback, reason string) {
 	tr := newMsgTrace(data)
-	tr.uid = strings.TrimSpace(data.SenderStaffID)
+	tr.uid = senderUID(data)
 	tr.status = 204
 	tr.outcome = "skipped"
 	tr.errMsg = reason
@@ -350,15 +347,15 @@ func (b *Bot) handle(parent context.Context, data *botCallback, tr *msgTrace) {
 	defer b.emitMsgLog(tr)
 
 	uid := tr.uid
-	if uid == "" && data != nil {
-		uid = strings.TrimSpace(data.SenderStaffID)
+	if uid == "" {
+		uid = senderUID(data)
 		tr.uid = uid
 	}
 	b.upsertChat(data)
 	if uid == "" {
 		tr.status = 400
-		tr.errMsg = "empty senderStaffId"
-		tr.reply = "无法识别发送者 userid（senderStaffId 为空），企业内部群且机器人已发布后才有该字段。"
+		tr.errMsg = "empty sender id"
+		tr.reply = "无法识别发送者（senderStaffId 与 senderUnionId 均为空）。企业内部成员请确认机器人已发布；外部群用户应带有 senderUnionId。"
 		_ = b.failReply(ctx, data, tr.reply, tr)
 		return
 	}

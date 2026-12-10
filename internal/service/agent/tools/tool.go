@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/webapp/go-app/ai-agent/internal/service/letui"
 	"github.com/webapp/go-app/ai-agent/internal/service/llm"
 	"github.com/webapp/go-app/ai-agent/internal/service/rag"
 )
@@ -36,6 +37,8 @@ type Env struct {
 	Dictionary string
 	// RequestID 本轮请求号，供写 llm 日志的工具使用。
 	RequestID string
+	// Letui 本轮乐推二段式。为空时 letui_assistant 只返回意图 JSON。
+	Letui *letui.Request
 }
 
 // RecordExecutedSQL 记下刚执行的语句。sql 为空时忽略。

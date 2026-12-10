@@ -1,6 +1,6 @@
 # 钉钉机器人 RAG 流式回复
 
-进程内按官方 [Stream 协议](https://open.dingtalk.com/document/development/configure-stream-push) 接收群内 **@机器人** 消息（单聊不需 @），用钉钉 `senderStaffId` 作为会话 `uid`，按 **用户 + 群/单聊 conversationId** 隔离历史。检索本服务知识库后，默认走现有 `CompleteStream`；也可配置 `dingtalk.reply_mode: agent` 走钉钉预检索后的 `Agent.Run`，或 `dingtalk.reply_mode: web` 走与控制台 Agent 页一致的薄包装。增量推到钉钉 **AI 流式卡片**（钉钉客户端没有 HTTP SSE）。
+进程内按官方 [Stream 协议](https://open.dingtalk.com/document/development/configure-stream-push) 接收群内 **@机器人** 消息（单聊不需 @），用钉钉 `senderStaffId` 作为会话 `uid`（外部群外部成员常为空，则改用 `senderUnionId`），按 **用户 + 群/单聊 conversationId** 隔离历史。蓝字 `@` 仍只在有 `senderStaffId` 时使用。检索本服务知识库后，默认走现有 `CompleteStream`；也可配置 `dingtalk.reply_mode: agent` 走钉钉预检索后的 `Agent.Run`，或 `dingtalk.reply_mode: web` 走与控制台 Agent 页一致的薄包装。增量推到钉钉 **AI 流式卡片**（钉钉客户端没有 HTTP SSE）。
 
 收消息：本仓库自研 `POST /v1.0/gateway/connections/open` + WebSocket，**不依赖** `dingtalk-stream-sdk-go`。  
 发消息：`github.com/alibabacloud-go/dingtalk`（oauth2 / card / robot）；`sessionWebhook` 用本地 HTTP。
@@ -44,6 +44,15 @@ dingtalk:
 
 主动回群可用 `POST /api/v1/dingtalk/messages`（或 `POST /api/v1/dingtalk/chats/:id/messages`）。需要 `@` 成员时必须带入站回调的 `session_webhook`（OrgGroupSend 暂不支持 `@`）；有 `@` 时默认发 `text` 以高亮。详见 [API.md](./API.md)。
 
+## 乐推充值二段式
+
+群「是否支持充值」开启时，每轮都会自动挂上并首轮强制调用 `letui_assistant`（不必再单独勾选该工具）。意图解析成功（`code=0`）时，回复分两段：
+
+1. 立刻 @ 发送者：「已收到诉求：正在调用某服务，请稍后并留意后续信息~」。关键字来自意图里的操作类型，缺省为「充值」。
+2. 后台读取该群档案的充值开关、`recharge_api`、`recharge_token`（控制台「钉钉群」或 `PUT /api/v1/dingtalk/chats/:id/recharge`）。已开启则 POST 该地址，`Authorization: Bearer {token}`，最长约 5 分钟；未开启或地址、Token 为空则不调用，第二段说明本群未开启充值服务。三方结果经模型润色后再 @ 发送者。
+
+第二段优先用本轮入站的 `session_webhook` 做高亮 @。webhook 过期或失败时改走 `OrgGroupSend`，正文仍写 `@staffId`（主动群发不能蓝字 @，但结果能发出）。`code=1` 不走二段式。没有全局 `letui` 配置。任务在进程内存中执行，重启后在途任务不会补发。控制台对话同样先回执再落第二条消息；没有钉钉群档案时第二段说明未绑定充值配置。
+
 ## 消息处理
 
 主路径（@ 机器人 / 单聊）顺序与下面三步一致：
@@ -53,14 +62,14 @@ dingtalk:
    **单聊未绑定语料库**：不检索知识库，也不走「语料库未收录」早退，直接请求大模型，并对通义打开 `enable_search` 联网。`knowledge_search` 在这条路径上不会查库。  
    **早退**（仅 `chat` / `agent`，且不是上面的单聊）：无相关命中 **且** 未要求联网 **且** 该会话无历史消息 → 回复「语料库未收录相关知识」，不调 LLM。  
    用户明确要求联网（如「联网查询」）时去掉用语后再检索；仍无命中则继续走 LLM，并对通义开 `enable_search`。`web` 模式跳过该闸门。
-3. **LLM + 工具**：带上第 2 步 RAG 结果与会话近期 messages，按 `reply_mode` 作答（`chat` / `agent` / `web`）。历史 messages 只作为大模型上下文，不参与 RAG 查询。钉钉回复带入的条数以该会话的「上下文条数」为准，未配置或为 0 则不带历史，不使用 `llm.max_history`。`knowledge_search` 也固定使用本轮用户输入。群档案上的前置提示词（控制台「钉钉群」）会放在系统提示最前。有工具时默认首轮强制 function call；原文包含「不要查库」时才允许直接追问。推诿「未启用工具」会拦截重试。群上勾选的工具就是该群本次请求挂载的全部工具，不并入 `agent.default_tools`。未勾选则不挂工具，直接请求大模型。消息与 request_log 照常落库。
+3. **LLM + 工具**：带上第 2 步 RAG 结果与会话近期 messages，按 `reply_mode` 作答（`chat` / `agent` / `web`）。历史 messages 只作为大模型上下文，不参与 RAG 查询。钉钉回复带入的条数以该会话的「上下文条数」为准，未配置或为 0 则不带历史，不使用 `llm.max_history`。`knowledge_search` 也固定使用本轮用户输入。群档案上的前置提示词（控制台「钉钉群」）会放在系统提示最前。有工具时默认首轮强制 function call；原文包含「不要查库」时才允许直接追问。推诿「未启用工具」会拦截重试。群上勾选的工具就是该群本次请求挂载的全部工具，不并入 `agent.default_tools`。未勾选则不挂工具，直接请求大模型。群「是否支持充值」开启时，本轮自动挂上 `letui_assistant`，并强制首轮调用该工具（不依赖消息是否像充值口语）。消息与 request_log 照常落库。
 
 补充：
 
 - 群聊仅处理 `isInAtList=true` 或 `atUsers` 非空；去掉 `@xxx` 得到 query。任意入站会 upsert `dingtalk_chats`。
 - 打开控制台「钉钉群」或 Bot 启动时，会从已有 `conversations` 回填尚未建档的会话。
 - `chat`：预检索 hits 注入 system；`agent`：预注入 hits；`web`：不预注入 hits，由工具循环检索。卡片流式更新；模板未配则走 `sessionWebhook`。
-- 第一期仅文字消息。企业内部群且机器人已上架后才有 `senderStaffId`。
+- 第一期仅文字消息。企业内部群且机器人已上架后才有 `senderStaffId`；外部成员无该字段时用 `senderUnionId` 继续会话，但无法蓝字 `@`。
 
 ## 日志
 
