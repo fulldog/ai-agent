@@ -271,6 +271,71 @@ func (h *DingTalkHandler) SetChatReplyMode(c *gin.Context) {
 	c.JSON(http.StatusOK, item)
 }
 
+// SendGroupMessage 主动往钉钉群发消息，支持 @成员 / @所有人。
+// 需要 @ 时必须传 session_webhook（来自入站回调，有时效）；普通群发可不传，走 OrgGroupSend。
+func (h *DingTalkHandler) SendGroupMessage(c *gin.Context) {
+	if h == nil || h.Bot == nil {
+		writeError(c, http.StatusServiceUnavailable, "unavailable", "dingtalk not configured")
+		return
+	}
+	var req struct {
+		ChatID         string   `json:"chat_id"`
+		ConversationID string   `json:"conversation_id"`
+		Text           string   `json:"text"`
+		Title          string   `json:"title"`
+		AtUserIDs      []string `json:"at_user_ids"`
+		AtAll          bool     `json:"at_all"`
+		SessionWebhook string   `json:"session_webhook"`
+		MsgType        string   `json:"msgtype"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeError(c, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	chatID, err := parseOptionalUUID(req.ChatID)
+	if err != nil {
+		writeError(c, http.StatusBadRequest, "bad_request", "invalid chat_id")
+		return
+	}
+	if idParam := strings.TrimSpace(c.Param("id")); idParam != "" {
+		id, perr := uuid.Parse(idParam)
+		if perr != nil {
+			writeError(c, http.StatusBadRequest, "bad_request", "invalid id")
+			return
+		}
+		chatID = &id
+	}
+	out, err := h.Bot.SendGroupMessage(c.Request.Context(), dingtalk.SendGroupMessageInput{
+		ChatID:         chatID,
+		ConversationID: req.ConversationID,
+		Text:           req.Text,
+		Title:          req.Title,
+		AtUserIDs:      req.AtUserIDs,
+		AtAll:          req.AtAll,
+		SessionWebhook: req.SessionWebhook,
+		MsgType:        req.MsgType,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			writeError(c, http.StatusNotFound, "not_found", "dingtalk chat not found")
+		case errors.Is(err, dingtalk.ErrGroupMessageText),
+			errors.Is(err, dingtalk.ErrGroupMessageTarget),
+			errors.Is(err, dingtalk.ErrNotGroupChat),
+			errors.Is(err, dingtalk.ErrSessionWebhookRequired):
+			writeError(c, http.StatusBadRequest, "bad_request", err.Error())
+		case errors.Is(err, dingtalk.ErrDingTalkAPI):
+			writeError(c, http.StatusServiceUnavailable, "unavailable", err.Error())
+		case strings.Contains(err.Error(), "msgtype must be"):
+			writeError(c, http.StatusBadRequest, "bad_request", err.Error())
+		default:
+			writeError(c, http.StatusInternalServerError, "internal_error", err.Error())
+		}
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
 func (h *DingTalkHandler) SetChatLLM(c *gin.Context) {
 	if h == nil || h.Bot == nil {
 		writeError(c, http.StatusServiceUnavailable, "unavailable", "dingtalk not configured")

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -30,10 +31,10 @@ func TestReplyWebhook(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if err := replyWebhook(context.Background(), srv.URL, "AI 回复", "hello", nil); err != nil {
+	if err := replyWebhook(context.Background(), srv.URL, webhookReply{Title: "AI 回复", Text: "hello"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := replyWebhook(context.Background(), "", "t", "x", nil); err == nil {
+	if err := replyWebhook(context.Background(), "", webhookReply{Title: "t", Text: "x"}); err == nil {
 		t.Fatal("empty webhook should fail")
 	}
 }
@@ -66,7 +67,43 @@ func TestReplyWebhookAt(t *testing.T) {
 	defer srv.Close()
 
 	text := appendMarkdownAt("hi", "staff-1")
-	if err := replyWebhook(context.Background(), srv.URL, "t", text, []string{"staff-1", "", "staff-1"}); err != nil {
+	if err := replyWebhook(context.Background(), srv.URL, webhookReply{
+		Title: "t", Text: text, AtUserIDs: []string{"staff-1", "", "staff-1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReplyWebhookTextAtAll(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatal(err)
+		}
+		if body["msgtype"] != "text" {
+			t.Fatalf("msgtype=%v", body["msgtype"])
+		}
+		at, _ := body["at"].(map[string]any)
+		if at["isAtAll"] != true {
+			t.Fatalf("at=%v", at)
+		}
+		text, _ := body["text"].(map[string]any)
+		if content, _ := text["content"].(string); !strings.Contains(content, "@所有人") {
+			t.Fatalf("content=%v", text["content"])
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	body := appendAtTokens("通知", nil, true)
+	if err := replyWebhook(context.Background(), srv.URL, webhookReply{
+		Text: body, MsgType: "text", AtAll: true,
+	}); err != nil {
 		t.Fatal(err)
 	}
 }

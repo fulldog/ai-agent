@@ -48,6 +48,22 @@ type AnalyzeOutput struct {
 	CompletionTokens int    `json:"completion_tokens"`
 }
 
+// ToolResultJSON 供 Agent 工具 letui_assistant 调用：分析原文并返回 code/msg/data JSON。
+func (s *Service) ToolResultJSON(ctx context.Context, text, requestID string) (string, error) {
+	out, err := s.Analyze(ctx, AnalyzeInput{Text: text, RequestID: requestID})
+	if err != nil {
+		return "", err
+	}
+	if out == nil {
+		return "", fmt.Errorf("意图分析无结果")
+	}
+	b, err := json.Marshal(out.Result)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
 // Analyze 将自然语言丢给大模型，解析为固定 JSON 意图结构。不使用业务库表。
 func (s *Service) Analyze(ctx context.Context, in AnalyzeInput) (*AnalyzeOutput, error) {
 	text := strings.TrimSpace(in.Text)

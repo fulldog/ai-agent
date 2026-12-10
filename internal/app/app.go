@@ -77,6 +77,8 @@ func New(cfg *config.Config, db *gorm.DB, log, accessLog, llmLog *zap.Logger) (*
 	chatSvc := chat.New(db, cfg, rt.Pool, ragSvc, llmLog, bizDB, files)
 	intentSvc := intent.New(cfg, rt.Pool, db, llmLog)
 	agentSvc := agent.New(db, cfg, rt.Pool, ragSvc, llmLog, bizDB, files)
+	chatSvc.SetLetuiAnalyze(intentSvc.ToolResultJSON)
+	agentSvc.SetLetuiAnalyze(intentSvc.ToolResultJSON)
 	extractor := extract.New(extract.OCRConfig{
 		Enabled:           cfg.OCR.Enabled,
 		TesseractPath:     cfg.OCR.TesseractPath,

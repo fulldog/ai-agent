@@ -54,6 +54,14 @@ func New(db *gorm.DB, cfg *config.Config, pool *llm.Pool, ragSvc *rag.Service, l
 	}
 }
 
+// SetLetuiAnalyze 挂上乐推充值小助手（意图分析）。
+func (s *Service) SetLetuiAnalyze(analyze tools.LetuiAnalyzeFunc) {
+	if s == nil || s.registry == nil {
+		return
+	}
+	s.registry.SetLetuiAnalyze(analyze)
+}
+
 type RunInput struct {
 	ConversationID *uuid.UUID
 	UID            string
@@ -194,6 +202,7 @@ func (s *Service) Run(ctx context.Context, in RunInput, emit func(Event) error) 
 		RAGDisabled: in.SkipRAG,
 		RAG:         s.rag,
 		Dictionary:  in.Dictionary,
+		RequestID:   in.RequestID,
 	}
 	if in.ConversationID != nil {
 		conversationID := *in.ConversationID
@@ -232,7 +241,7 @@ func (s *Service) Run(ctx context.Context, in RunInput, emit func(Event) error) 
 		// 有可用摘录时不强制调用。摘录为空且挂了 dbconn 时才强制，避免业务问题不查库。
 		// web 模式 RequireTool：摘录故意不注入，只要挂了工具就强制首轮调用。
 		allowClarify := in.PrefixSkipsQuery || in.SkipRAG
-		forceTool := !usedTool && ForceFirstToolCall(toolSpecs, in.RAGHits, allowClarify, in.RequireTool)
+		forceTool := !usedTool && ForceFirstToolCall(toolSpecs, in.RAGHits, in.Input, allowClarify, in.RequireTool)
 		if forceTool {
 			chatReq.ToolChoice = "required"
 		}

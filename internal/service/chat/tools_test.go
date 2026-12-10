@@ -143,4 +143,8 @@ func TestToolSystemPrompt(t *testing.T) {
 	if !strings.Contains(got, "必须调用 dbconn") || strings.Contains(got, "不要直接查库") {
 		t.Fatalf("dbconn prompt: %q", got)
 	}
+	got = toolSystemPrompt([]llm.ToolSpec{spec("letui_assistant")})
+	if !strings.Contains(got, letuiToolPrompt) || !strings.Contains(got, "letui_assistant") {
+		t.Fatalf("with letui: %q", got)
+	}
 }

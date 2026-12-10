@@ -185,7 +185,10 @@ agent:
 |------|------|-----------------|
 | `knowledge_search` | 在知识库（RAG）中检索相关文本片段 | `rag.corpus_id` 可选；未传则检索全部语料；命中受 `rag.max_distance` 过滤 |
 | `generate_file` | 生成 Excel 并返回下载链接。`from_query=true` 时直接写入本次 `dbconn` query 的全部行 | 文件落在 `storage.exports_dir`；链接前缀为 `server.public_base_url` |
+| `letui_assistant` | 乐推充值小助手：解析充值、退币、转账、授权、封停、查余额、复制账户等操作意图，返回固定 JSON | 包装 `intent.Service`；群/请求需挂上该工具后才会暴露 |
 | `dbconn` | schema 读取当前会话配置的数据字典语料；未配置时从业务库实时读取 `information_schema`。query 执行只读 SELECT | 配置 `dbconn.dsn`；未配置则不注册 |
+
+`letui_assistant` 在用户消息像乐推账户操作（充值/退币/转账等）时会首轮强制 function call。工具把原文交给意图分析，返回 `{code,msg,data}`；模型应把 `msg` 回复给用户，不要自行拆账户金额。
 
 `generate_file` 在用户要求导出、下载或生成表格时使用。导出 `dbconn` 的 query 时只传 `filename` 和 `from_query=true`：工具写入本次查询返回的全部行，模型不要把列和行再抄进参数。中文列名写在 SELECT 别名里。不是查询结果的小表才传 `columns` 和 `rows`。工具写好 `.xlsx` 后返回下载链接，回复里必须带上这个链接。下载地址是 `GET /api/v1/exports/{id}`，不要求 API Key，编号为不可猜测的 UUID。`server.public_base_url` 为空时只返回站内路径。文件默认保留 `storage.export_ttl_hours`（默认 168）小时，设为 0 则不过期。单次最多 40 列、5000 行。查询本身仍受 `dbconn.max_rows` 限制，文件与这次 query 返回的行一致。
 

@@ -64,7 +64,7 @@ func (s *Service) toolEnv(in CompleteInput, conv *model.Conversation) *tools.Env
 	env := &tools.Env{
 		CorpusID: corpusID, CorpusIDs: corpusIDs, TopK: in.TopK,
 		RAGQuery: in.Message, RAGDisabled: in.SkipRAG, RAG: s.rag,
-		Dictionary: in.Dictionary,
+		Dictionary: in.Dictionary, RequestID: in.RequestID,
 	}
 	if s.cfg != nil {
 		env.DefaultTopK = s.cfg.RAG.TopK
@@ -99,7 +99,7 @@ func (s *Service) toolLoop(ctx context.Context, in CompleteInput, call callConte
 		forceTool := false
 		if round < rounds-1 {
 			req.Tools = specs
-			forceTool = !usedTool && agent.ForceFirstToolCall(specs, hits, allowClarify, false)
+			forceTool = !usedTool && agent.ForceFirstToolCall(specs, hits, in.Message, allowClarify, false)
 			if forceTool {
 				req.ToolChoice = "required"
 			}
@@ -218,6 +218,7 @@ func toolSystemPrompt(specs []llm.ToolSpec) string {
 	names := make([]string, 0, len(specs))
 	hasDB := false
 	hasFile := false
+	hasLetui := false
 	for _, spec := range specs {
 		names = append(names, spec.Function.Name)
 		switch spec.Function.Name {
@@ -225,9 +226,14 @@ func toolSystemPrompt(specs []llm.ToolSpec) string {
 			hasDB = true
 		case "generate_file":
 			hasFile = true
+		case "letui_assistant":
+			hasLetui = true
 		}
 	}
 	prompt := baseToolPrompt + "\n当前可用工具：" + strings.Join(names, "、") + "。"
+	if hasLetui {
+		prompt += "\n\n" + letuiToolPrompt
+	}
 	if hasDB {
 		prompt += "\n\n" + dbconnToolPrompt
 	}
@@ -241,4 +247,5 @@ const (
 	baseToolPrompt   = agent.ToolsReady
 	dbconnToolPrompt = agent.DBConnRules
 	fileToolPrompt   = agent.FileRules
+	letuiToolPrompt  = agent.LetuiRules
 )

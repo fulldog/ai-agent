@@ -44,6 +44,14 @@ func New(db *gorm.DB, cfg *config.Config, pool *llm.Pool, ragSvc *rag.Service, l
 	return &Service{db: db, cfg: cfg, pool: pool, rag: ragSvc, registry: reg, llmLog: llmLog}
 }
 
+// SetLetuiAnalyze 挂上乐推充值小助手（意图分析）。
+func (s *Service) SetLetuiAnalyze(analyze tools.LetuiAnalyzeFunc) {
+	if s == nil || s.registry == nil {
+		return
+	}
+	s.registry.SetLetuiAnalyze(analyze)
+}
+
 type CreateConversationInput struct {
 	UID              string
 	Title            string

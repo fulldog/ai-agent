@@ -82,6 +82,7 @@ rag:
 agent:
   max_steps: 8
   # 可选：所有 Agent 请求自动挂载的工具。空数组表示不设默认工具，由请求/钉钉群自行选择。
+  # 可选工具：knowledge_search / dbconn / generate_file / letui_assistant（乐推充值小助手）
   default_tools: []
 
 # 普通对话（/chat/completions）默认带 RAG；工具需显式配置。

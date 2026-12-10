@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/webapp/go-app/ai-agent/internal/model"
+	"github.com/webapp/go-app/ai-agent/internal/service/agent/tools"
 	"github.com/webapp/go-app/ai-agent/internal/service/dbconn"
 	"github.com/webapp/go-app/ai-agent/internal/service/llm"
 	"github.com/webapp/go-app/ai-agent/internal/service/rag"
@@ -41,6 +42,12 @@ query 会在执行前按该字典预检并修正表名和列名；预检失败�
 用户要求导出、下载或生成 Excel 或表格时：数据来自本次 dbconn query 的，调用 generate_file，只传 filename 和 from_query=true，不要把查询结果再写进参数。中文列名写在 SELECT 别名里。
 不是查询结果的小表，才传 columns 和 rows。
 回复里必须带上工具返回的下载链接。`
+
+	// LetuiRules 挂了 letui_assistant 时追加。
+	LetuiRules = `【乐推充值小助手】
+用户消息涉及充值、退币、转账、授权、封停、查余额、复制账户时，必须先调用 letui_assistant，把用户原文传入 text，不要自行拆账户或金额。
+工具返回 JSON：code=0 时把 msg 原样回复用户；code=1 时若 msg 已是完整回答也可直接用，否则再按普通问题作答。
+不要用 dbconn 或知识库代替本工具。`
 )
 
 func requireFirstTool(hits []rag.Hit) bool {
@@ -48,21 +55,31 @@ func requireFirstTool(hits []rag.Hit) bool {
 }
 
 // ForceFirstToolCall 报告本步是否应强制 function call。
-// 原文要求不要查库，或本轮跳过检索时，不强制。
+// 挂了 letui_assistant 且原文像乐推账户操作时，始终强制（不受「不要查库」影响）。
 // requireAny 为 true 时，只要挂了工具就强制（钉钉 web 不预注入摘录，要模型自己检索）。
-// 否则只在没有可用摘录、且挂了 dbconn 时强制，避免业务数据问题不查库就作答。
-func ForceFirstToolCall(specs []llm.ToolSpec, hits []rag.Hit, allowClarify, requireAny bool) bool {
-	if allowClarify || len(specs) == 0 {
+// 否则只在没有可用摘录、且挂了 dbconn 时强制；原文要求不要查库或本轮跳过检索时不强制查库。
+func ForceFirstToolCall(specs []llm.ToolSpec, hits []rag.Hit, userMsg string, allowClarify, requireAny bool) bool {
+	if len(specs) == 0 {
 		return false
 	}
 	if requireAny {
 		return true
 	}
+	if hasTool(specs, "letui_assistant") && tools.LooksLikeLetuiMessage(userMsg) {
+		return true
+	}
+	if allowClarify {
+		return false
+	}
 	if !requireFirstTool(hits) {
 		return false
 	}
+	return hasTool(specs, "dbconn")
+}
+
+func hasTool(specs []llm.ToolSpec, name string) bool {
 	for _, spec := range specs {
-		if spec.Function.Name == "dbconn" {
+		if spec.Function.Name == name {
 			return true
 		}
 	}
@@ -82,6 +99,7 @@ func agentSystemPrompt(specs []llm.ToolSpec) string {
 	names := make([]string, 0, len(specs))
 	hasDB := false
 	hasFile := false
+	hasLetui := false
 	for _, spec := range specs {
 		names = append(names, spec.Function.Name)
 		switch spec.Function.Name {
@@ -89,6 +107,8 @@ func agentSystemPrompt(specs []llm.ToolSpec) string {
 			hasDB = true
 		case "generate_file":
 			hasFile = true
+		case "letui_assistant":
+			hasLetui = true
 		}
 	}
 	var b strings.Builder
@@ -98,6 +118,10 @@ func agentSystemPrompt(specs []llm.ToolSpec) string {
 	b.WriteString("\n当前可用工具：")
 	b.WriteString(strings.Join(names, "、"))
 	b.WriteString("。")
+	if hasLetui {
+		b.WriteString("\n\n")
+		b.WriteString(LetuiRules)
+	}
 	if hasDB {
 		b.WriteString("\n\n")
 		b.WriteString(DBConnRules)

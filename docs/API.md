@@ -366,7 +366,7 @@ JSON 请求体也可用：`content`（正文）+ `fields` / `message`（不走�
   "provider": "deepseek",
   "model": "deepseek-v4-flash",
   "max_steps": 8,
-  "tools": ["knowledge_search", "dbconn", "generate_file"],
+  "tools": ["knowledge_search", "dbconn", "generate_file", "letui_assistant"],
   "rag": {
     "corpus_id": "uuid",
     "top_k": 5
@@ -376,7 +376,7 @@ JSON 请求体也可用：`content`（正文）+ `fields` / `message`（不走�
 
 **响应** `200`：最终文本、`run_id`、`steps` 摘要、`usage`。
 
-`tools` 是本次请求选择的工具；若配置了 `agent.default_tools`，运行时与其取并集。两者都为空时 Agent 退化为普通模型调用，不会报“无工具”错误。`generate_file` 生成 Excel，并在回复里给出 `GET /api/v1/exports/{id}` 下载链接（无需 API Key；`server.public_base_url` 决定链接前缀）。`from_query=true` 时直接写入本次 `dbconn` query 的全部行。可选 `dbconn`（独立 MySQL 业务库：先 `schema` 对照表/列注释，再只读 `query`）。运行开始时会按问题检索语料并注入 system；有摘录时按其中流程追问或调工具。未配置 `dbconn.dsn` 或环境变量 `BIZ_DATABASE_URL` 时该工具不会注册。`dbconn.ssh.enabled` / `BIZ_SSH_ENABLED` 为 SSH 开关。打开后用用户名密码（`ssh.user` / `ssh.password` 或 `BIZ_SSH_USER` / `BIZ_SSH_PASSWORD`）经隧道连接，并自动保活、断线重连。未传 `rag.corpus_id` 时检索全部语料。
+`tools` 是本次请求选择的工具；若配置了 `agent.default_tools`，运行时与其取并集。两者都为空时 Agent 退化为普通模型调用，不会报“无工具”错误。`generate_file` 生成 Excel，并在回复里给出 `GET /api/v1/exports/{id}` 下载链接（无需 API Key；`server.public_base_url` 决定链接前缀）。`from_query=true` 时直接写入本次 `dbconn` query 的全部行。可选 `dbconn`（独立 MySQL 业务库：先 `schema` 对照表/列注释，再只读 `query`）。`letui_assistant` 是乐推充值小助手：把充值/退币/转账等原文交给意图分析，返回 `{code,msg,data}`；挂上后遇到这类消息会首轮强制调用。运行开始时会按问题检索语料并注入 system；有摘录时按其中流程追问或调工具。未配置 `dbconn.dsn` 或环境变量 `BIZ_DATABASE_URL` 时该工具不会注册。`dbconn.ssh.enabled` / `BIZ_SSH_ENABLED` 为 SSH 开关。打开后用用户名密码（`ssh.user` / `ssh.password` 或 `BIZ_SSH_USER` / `BIZ_SSH_PASSWORD`）经隧道连接，并自动保活、断线重连。未传 `rag.corpus_id` 时检索全部语料。
 
 ### POST `/api/v1/agent/runs/stream`
 
@@ -537,6 +537,45 @@ multipart 附件缓存见 [EXTRACT.md](./EXTRACT.md)、[DB_SCHEMA.md](./DB_SCHEM
       "corpora": [{ "id": "uuid", "name": "供应商付款" }]
     }
   ]
+}
+```
+
+### POST `/api/v1/dingtalk/messages`
+
+主动往钉钉**群**发一条消息，支持 `@` 成员或 `@所有人`。
+
+也可用 `POST /api/v1/dingtalk/chats/:id/messages`（路径里的 `id` 为档案 UUID，可省略 body 里的 `chat_id`）。
+
+```json
+{
+  "chat_id": "档案 uuid，与 conversation_id 二选一",
+  "conversation_id": "钉钉 openConversationId",
+  "text": "充值已受理，请留意到账通知",
+  "title": "可选，markdown 首屏标题，默认「群消息」",
+  "at_user_ids": ["senderStaffId"],
+  "at_all": false,
+  "session_webhook": "入站回调里的 sessionWebhook；需要 @ 时必填",
+  "msgtype": "text"
+}
+```
+
+说明：
+
+- 目标必须是群聊（`conversation_type=2`）。
+- **需要 `@` 时必须传 `session_webhook`**。钉钉 `OrgGroupSend` 暂不支持 `@`；只有 sessionWebhook（或自定义机器人 webhook）能真正 @ 到人。`sessionWebhook` 有时效，应使用本轮入站回调里的值。
+- 有 `@` 时默认 `msgtype=text`（高亮）；无 `@` 时默认 `markdown`。也可显式传 `text` / `markdown`。
+- 无 `@` 且不传 `session_webhook` 时，走 `OrgGroupSend` 主动群发。
+- 档案不存在 → `404`；参数不合法 → `400`。
+
+**响应** `200`
+
+```json
+{
+  "conversation_id": "cidXXXX",
+  "channel": "session_webhook",
+  "msgtype": "text",
+  "at_user_ids": ["senderStaffId"],
+  "at_all": false
 }
 ```
 

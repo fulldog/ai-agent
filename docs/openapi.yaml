@@ -1044,6 +1044,71 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /api/v1/dingtalk/messages:
+    post:
+      tags: [DingTalk]
+      summary: 主动向钉钉群发消息（支持 @）
+      description: |
+        需要 @ 时必须传 session_webhook（来自入站回调，有时效）。
+        无 @ 且不传 session_webhook 时走 OrgGroupSend。
+        也可用 POST /api/v1/dingtalk/chats/{id}/messages。
+      operationId: sendDingTalkGroupMessage
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RequestIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DingTalkGroupMessageRequest"
+            example:
+              conversation_id: cidXXXX
+              text: 充值已受理
+              at_user_ids: ["16650"]
+              session_webhook: https://oapi.dingtalk.com/robot/sendBySession?session=xxx
+              msgtype: text
+      responses:
+        "200":
+          description: 已发送
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DingTalkGroupMessageResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/dingtalk/chats/{id}/messages:
+    post:
+      tags: [DingTalk]
+      summary: 按档案 ID 向钉钉群发消息（支持 @）
+      operationId: sendDingTalkChatMessage
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RequestIdHeader"
+        - $ref: "#/components/parameters/UUIDPathId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DingTalkGroupMessageRequest"
+      responses:
+        "200":
+          description: 已发送
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DingTalkGroupMessageResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/v1/dingtalk/chats/{id}/corpora:
     put:
       tags: [DingTalk]
@@ -1619,7 +1684,7 @@ components:
           description: 本次选择的工具名；若配置了 agent.default_tools 则取并集，两者都为空时不挂工具
           items:
             type: string
-            enum: [knowledge_search, dbconn, generate_file]
+            enum: [knowledge_search, dbconn, generate_file, letui_assistant]
         rag:
           $ref: "#/components/schemas/AgentRAGOptions"
 
@@ -1808,6 +1873,54 @@ components:
                 format: uuid
               name:
                 type: string
+
+    DingTalkGroupMessageRequest:
+      type: object
+      required: [text]
+      properties:
+        chat_id:
+          type: string
+          format: uuid
+          description: 档案 UUID；与 conversation_id 二选一（路径已带 id 时可省略）
+        conversation_id:
+          type: string
+          description: 钉钉 openConversationId
+        text:
+          type: string
+        title:
+          type: string
+          description: markdown 首屏标题，默认「群消息」
+        at_user_ids:
+          type: array
+          items:
+            type: string
+          description: 被 @ 的 userid（staffId）
+        at_all:
+          type: boolean
+        session_webhook:
+          type: string
+          description: 需要 @ 时必填，来自入站回调
+        msgtype:
+          type: string
+          enum: [text, markdown]
+          description: 有 @ 时默认 text（高亮）；无 @ 时默认 markdown
+
+    DingTalkGroupMessageResponse:
+      type: object
+      properties:
+        conversation_id:
+          type: string
+        channel:
+          type: string
+          enum: [session_webhook, org_group_send]
+        msgtype:
+          type: string
+        at_user_ids:
+          type: array
+          items:
+            type: string
+        at_all:
+          type: boolean
 
     AddDocumentJSONRequest:
       type: object

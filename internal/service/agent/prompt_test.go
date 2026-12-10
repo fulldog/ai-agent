@@ -40,6 +40,10 @@ func TestAgentSystemPrompt(t *testing.T) {
 	if !strings.Contains(got, "工具函数管理") {
 		t.Fatal("should explicitly forbid 工具函数管理 phrasing")
 	}
+	got = agentSystemPrompt([]llm.ToolSpec{{Function: llm.ToolSpecFunc{Name: "letui_assistant"}}})
+	if !strings.Contains(got, LetuiRules) || !strings.Contains(got, "letui_assistant") {
+		t.Fatalf("letui prompt: %q", got)
+	}
 }
 
 func TestAppendDictionary(t *testing.T) {
@@ -88,21 +92,28 @@ func TestForceFirstToolCall(t *testing.T) {
 	t.Parallel()
 	db := []llm.ToolSpec{{Function: llm.ToolSpecFunc{Name: "dbconn"}}}
 	search := []llm.ToolSpec{{Function: llm.ToolSpecFunc{Name: "knowledge_search"}}}
+	letui := []llm.ToolSpec{{Function: llm.ToolSpecFunc{Name: "letui_assistant"}}}
 	hits := []rag.Hit{{Content: "供应商付款须先问标签"}}
-	if ForceFirstToolCall(db, hits, false, false) {
+	if ForceFirstToolCall(db, hits, "随便问问", false, false) {
 		t.Fatal("usable hits should not force dbconn")
 	}
-	if !ForceFirstToolCall(db, nil, false, false) {
+	if !ForceFirstToolCall(db, nil, "随便问问", false, false) {
 		t.Fatal("empty hits with dbconn should force")
 	}
-	if ForceFirstToolCall(search, nil, false, false) {
+	if ForceFirstToolCall(search, nil, "随便问问", false, false) {
 		t.Fatal("knowledge search alone should not force")
 	}
-	if ForceFirstToolCall(db, nil, true, false) {
+	if ForceFirstToolCall(db, nil, "随便问问", true, false) {
 		t.Fatal("allowClarify skips the force")
 	}
-	if !ForceFirstToolCall(search, hits, false, true) {
+	if !ForceFirstToolCall(search, hits, "随便问问", false, true) {
 		t.Fatal("requireAny forces any mounted tool")
+	}
+	if !ForceFirstToolCall(letui, hits, "12345678充100", true, false) {
+		t.Fatal("letui op should force even with allowClarify")
+	}
+	if ForceFirstToolCall(letui, hits, "今天天气怎么样", false, false) {
+		t.Fatal("non-letui text should not force letui")
 	}
 }
 

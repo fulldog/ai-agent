@@ -33,6 +33,7 @@ func builtin(c *dbconn.Client) []Tool {
 	list := []Tool{
 		KnowledgeSearch{},
 		GenerateFile{},
+		LetuiAssistant{},
 	}
 	if c != nil {
 		list = append(list, DBConn{Client: c})
@@ -85,6 +86,20 @@ func (r *Registry) SetFileStore(store *filegen.Store) {
 		return
 	}
 	r.byName[name] = GenerateFile{Store: store}
+}
+
+// SetLetuiAnalyze 挂上乐推意图分析实现。analyze 为空时保持未就绪。
+func (r *Registry) SetLetuiAnalyze(analyze LetuiAnalyzeFunc) {
+	if r == nil || analyze == nil {
+		return
+	}
+	name := NameLetuiAssistant
+	if _, ok := r.byName[name]; !ok {
+		r.byName[name] = LetuiAssistant{Analyze: analyze}
+		r.order = append(r.order, name)
+		return
+	}
+	r.byName[name] = LetuiAssistant{Analyze: analyze}
 }
 
 type Info struct {

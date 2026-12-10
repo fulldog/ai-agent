@@ -229,22 +229,52 @@ func uniqueNonEmpty(ids []string) []string {
 	return out
 }
 
-func replyWebhook(ctx context.Context, webhook, title, text string, atUserIDs []string) error {
+// webhookReply sessionWebhook / 自定义机器人 webhook 出站参数。
+type webhookReply struct {
+	Title     string
+	Text      string
+	MsgType   string // markdown|text，默认 markdown
+	AtUserIDs []string
+	AtAll     bool
+}
+
+func replyWebhook(ctx context.Context, webhook string, reply webhookReply) error {
 	if strings.TrimSpace(webhook) == "" {
 		return errors.New("empty session webhook")
 	}
-	payload := map[string]any{
-		"msgtype": "markdown",
-		"markdown": map[string]string{
-			"title": title,
-			"text":  text,
-		},
+	msgType := strings.ToLower(strings.TrimSpace(reply.MsgType))
+	if msgType == "" {
+		msgType = "markdown"
 	}
-	if ids := uniqueNonEmpty(atUserIDs); len(ids) > 0 {
-		// 群聊蓝字 @：at.atUserIds + text 中含 @userid（钉钉要求两边都有）。
+	title := strings.TrimSpace(reply.Title)
+	if title == "" {
+		title = "群消息"
+	}
+	text := reply.Text
+	var payload map[string]any
+	switch msgType {
+	case "text":
+		payload = map[string]any{
+			"msgtype": "text",
+			"text":    map[string]string{"content": text},
+		}
+	case "markdown":
+		payload = map[string]any{
+			"msgtype": "markdown",
+			"markdown": map[string]string{
+				"title": title,
+				"text":  text,
+			},
+		}
+	default:
+		return fmt.Errorf("unsupported webhook msgtype: %s", msgType)
+	}
+	ids := uniqueNonEmpty(reply.AtUserIDs)
+	if reply.AtAll || len(ids) > 0 {
+		// 群聊 @：at 字段 + 正文含 @userid/@所有人（钉钉要求两边都有）。
 		payload["at"] = map[string]any{
 			"atUserIds": ids,
-			"isAtAll":   false,
+			"isAtAll":   reply.AtAll,
 		}
 	}
 	body, err := json.Marshal(payload)

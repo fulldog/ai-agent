@@ -42,6 +42,8 @@ dingtalk:
 
 发卡片/群消息时的 robotCode 使用同一应用的 Client ID，无需单独配置。卡片模板未配或创建失败时：整段回复走 `sessionWebhook`；群聊还可再降级到 `robot_1_0.OrgGroupSend`。
 
+主动回群可用 `POST /api/v1/dingtalk/messages`（或 `POST /api/v1/dingtalk/chats/:id/messages`）。需要 `@` 成员时必须带入站回调的 `session_webhook`（OrgGroupSend 暂不支持 `@`）；有 `@` 时默认发 `text` 以高亮。详见 [API.md](./API.md)。
+
 ## 消息处理
 
 主路径（@ 机器人 / 单聊）顺序与下面三步一致：

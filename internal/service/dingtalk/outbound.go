@@ -592,7 +592,9 @@ func (b *Bot) sendOutbound(ctx context.Context, data *botCallback, text string) 
 	}
 	// 标记放在 @ 之后，保证它是最后一行。
 	text = b.withReplyTag(text)
-	if err := replyWebhook(ctx, data.SessionWebhook, title, text, atIDs); err == nil {
+	if err := replyWebhook(ctx, data.SessionWebhook, webhookReply{
+		Title: title, Text: text, MsgType: "markdown", AtUserIDs: atIDs,
+	}); err == nil {
 		return nil
 	} else if b.log != nil {
 		b.log.Warn("session webhook reply", zap.Error(err))

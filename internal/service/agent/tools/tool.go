@@ -34,6 +34,8 @@ type Env struct {
 	SaveSQL func(sql string)
 	// Dictionary 是当前会话配置的数据字典语料原文。空则 schema 实时读库。
 	Dictionary string
+	// RequestID 本轮请求号，供写 llm 日志的工具使用。
+	RequestID string
 }
 
 // RecordExecutedSQL 记下刚执行的语句。sql 为空时忽略。

@@ -108,6 +108,8 @@ func Setup(application *app.App) *gin.Engine {
 			dbGroup.GET("/dingtalk/reply-mode", dingH.GetReplyMode)
 			dbGroup.PUT("/dingtalk/reply-mode", dingH.SetReplyMode)
 			dbGroup.GET("/dingtalk/chats", dingH.ListChats)
+			dbGroup.POST("/dingtalk/messages", dingH.SendGroupMessage)
+			dbGroup.POST("/dingtalk/chats/:id/messages", dingH.SendGroupMessage)
 			dbGroup.PUT("/dingtalk/chats/:id/dictionary", dingH.SetChatDictionary)
 			dbGroup.PUT("/dingtalk/chats/:id/corpora", dingH.SetChatCorpora)
 			dbGroup.PUT("/dingtalk/chats/:id/prefix", dingH.SetChatPrefix)

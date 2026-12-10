@@ -72,14 +72,14 @@ func TestListToolsDefaultFlag(t *testing.T) {
 	}
 	s.cfg.Agent.DefaultTools = []string{"knowledge_search"}
 	got := s.ListTools()
-	if len(got) != 2 {
+	if len(got) != 3 {
 		t.Fatalf("defaults: %+v", got)
 	}
 	byName := map[string]bool{}
 	for _, info := range got {
 		byName[info.Name] = info.Default
 	}
-	if !byName["knowledge_search"] || byName["generate_file"] {
+	if !byName["knowledge_search"] || byName["generate_file"] || byName["letui_assistant"] {
 		t.Fatalf("defaults: %+v", got)
 	}
 }
@@ -91,7 +91,7 @@ func TestListToolsHasNoImplicitDefaults(t *testing.T) {
 		registry: tools.Default(),
 	}
 	got := s.ListTools()
-	if len(got) != 2 {
+	if len(got) != 3 {
 		t.Fatalf("registered tools: %+v", got)
 	}
 	for _, info := range got {
