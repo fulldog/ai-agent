@@ -158,7 +158,7 @@ func (b *Bot) tryRechargeForward(ctx context.Context, data *botCallback, tr *msg
 		}
 	}
 
-	ack := letui.AckText("充值")
+	ack := letui.AckText("内部")
 	b.persistOutbound(tr, ack)
 	if err := b.sendOutbound(ctx, data, ack); err != nil && b.log != nil {
 		b.log.Warn("recharge ack outbound", zap.Error(err), zap.String("request_id", requestID))
