@@ -67,6 +67,7 @@ func parseBotCallback(data json.RawMessage) (*botCallback, error) {
 	if err := json.Unmarshal(payload, &out); err != nil {
 		return nil, err
 	}
+	out.RawJSON = strings.TrimSpace(string(payload))
 	return &out, nil
 }
 

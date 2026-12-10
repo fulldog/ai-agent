@@ -187,4 +187,15 @@ func TestParseBotCallbackAcceptsStringBoolAndObjectData(t *testing.T) {
 	if got.MsgID != "m2" || !got.inAtList() {
 		t.Fatalf("%+v", got)
 	}
+	if got.RawJSON != string(asObject) {
+		t.Fatalf("raw_callback object: %q", got.RawJSON)
+	}
+	inner := `{"msgId":"m1","isInAtList":"true","conversationType":"2","atUsers":[{"staffId":"u1"}],"text":{"content":"hi"},"msgtype":"text"}`
+	got, err = parseBotCallback(asString)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RawJSON != inner {
+		t.Fatalf("raw_callback string-data: %q", got.RawJSON)
+	}
 }

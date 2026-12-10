@@ -21,6 +21,8 @@ type botCallback struct {
 	SessionWebhook    string       `json:"sessionWebhook"`
 	Text              botText      `json:"text"`
 	MsgType           string       `json:"msgtype"`
+	// RawJSON 入站原始报文（解析后的对象 JSON，不含外层字符串转义）。不参与反序列化。
+	RawJSON string `json:"-"`
 }
 
 type botAtUser struct {

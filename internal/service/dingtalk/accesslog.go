@@ -18,16 +18,17 @@ const (
 	accessMethod = "STREAM"
 	accessPath   = "/dingtalk/bot/messages"
 
-	stepReceive     = 1
-	stepRAG         = 2
-	stepLLMRequest  = 3
-	stepResult      = 4
-	eventReceive    = "dingtalk.receive"
-	eventRAG        = "dingtalk.rag"
-	eventLLMRequest = "dingtalk.llm_request"
-	eventAgent      = "dingtalk.agent"
-	eventWebAgent   = "dingtalk.web_agent"
-	eventResult     = "dingtalk.result"
+	stepReceive          = 1
+	stepRAG              = 2
+	stepLLMRequest       = 3
+	stepResult           = 4
+	eventReceive         = "dingtalk.receive"
+	eventRAG             = "dingtalk.rag"
+	eventRechargeForward = "dingtalk.recharge_forward"
+	eventLLMRequest      = "dingtalk.llm_request"
+	eventAgent           = "dingtalk.agent"
+	eventWebAgent        = "dingtalk.web_agent"
+	eventResult          = "dingtalk.result"
 )
 
 type msgTrace struct {
@@ -253,6 +254,7 @@ func receiveDetail(data *botCallback, uid string) map[string]any {
 		"group":                isGroup(data.ConversationType),
 		"is_in_at_list":        data.inAtList(),
 		"raw_text":             "", // filled by caller with preview
+		"raw_callback":         strings.TrimSpace(data.RawJSON),
 	}
 }
 

@@ -309,6 +309,7 @@ func (b *Bot) recordSkip(data *botCallback, reason string) {
 func (b *Bot) recordReceive(tr *msgTrace, data *botCallback, uid string) {
 	detail := receiveDetail(data, uid)
 	raw := ""
+	rawCallback := ""
 	senderNick := ""
 	msgType := ""
 	dingCID := ""
@@ -316,6 +317,7 @@ func (b *Bot) recordReceive(tr *msgTrace, data *botCallback, uid string) {
 	inAt := false
 	if data != nil {
 		raw = previewText(data.Text.Content, b.previewMax)
+		rawCallback = previewText(data.RawJSON, b.previewMax)
 		senderNick = data.SenderNick
 		msgType = data.MsgType
 		dingCID = data.ConversationID
@@ -323,6 +325,7 @@ func (b *Bot) recordReceive(tr *msgTrace, data *botCallback, uid string) {
 		inAt = data.inAtList()
 	}
 	detail["raw_text"] = raw
+	detail["raw_callback"] = rawCallback
 	title, _ := detail["conversation_title"].(string)
 	b.recordStep(tr, stepReceive, eventReceive, detail,
 		zap.String("uid", uid),
@@ -334,6 +337,7 @@ func (b *Bot) recordReceive(tr *msgTrace, data *botCallback, uid string) {
 		zap.Bool("group", isGroup(convType)),
 		zap.Bool("is_in_at_list", inAt),
 		zap.String("raw_text", raw),
+		zap.String("raw_callback", rawCallback),
 	)
 }
 
@@ -394,6 +398,11 @@ func (b *Bot) handle(parent context.Context, data *botCallback, tr *msgTrace) {
 	}
 	tr.conversationID = &conv.ID
 	b.upsertRequestLog(tr)
+
+	// 充值群：包装后转发三方即结束，不走 RAG / LLM。
+	if b.tryRechargeForward(ctx, data, tr, conv, query) {
+		return
+	}
 
 	// ---- 2. 本轮 RAG；无命中且未要求联网且无历史 → 直接结束（web 模式除外）----
 	// 未绑定语料库的单聊不检索，直接请求大模型并打开联网。

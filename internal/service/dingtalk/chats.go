@@ -671,7 +671,8 @@ func (b *Bot) chatTools(conversationID string) []string {
 	return decodeTools(row.Tools)
 }
 
-// chatRechargeEnabled 读群档案「是否支持充值」。开启时首轮强制 letui_assistant。
+// chatRechargeEnabled 读群档案「是否支持充值」。
+// 钉钉入站在 handle 里早退转发；此处供控制台 / Complete 路径 ForceLetui 使用。
 func (b *Bot) chatRechargeEnabled(conversationID string) bool {
 	if b == nil || b.db == nil {
 		return false
@@ -688,7 +689,7 @@ func (b *Bot) chatRechargeEnabled(conversationID string) bool {
 	return row.RechargeEnabled
 }
 
-// chatToolsForTurn 本轮工具名单；开启充值时自动挂上 letui_assistant。
+// chatToolsForTurn 本轮工具名单；开启充值时自动挂上 letui_assistant（控制台 Complete 用）。
 func (b *Bot) chatToolsForTurn(conversationID string) (names []string, forceLetui bool) {
 	names = b.chatTools(conversationID)
 	forceLetui = b.chatRechargeEnabled(conversationID)

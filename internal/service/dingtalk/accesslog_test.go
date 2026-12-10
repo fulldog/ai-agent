@@ -86,12 +86,14 @@ func TestPipelineBody(t *testing.T) {
 
 func TestReceiveDetailFillsGroupFields(t *testing.T) {
 	t.Parallel()
+	const rawCB = `{"msgId":"m1","conversationId":"cid-1"}`
 	got := receiveDetail(&botCallback{
 		ConversationID:   "cid-1",
 		ConversationType: "2",
 		SenderNick:       "张三",
 		MsgType:          "text",
 		IsInAtList:       false,
+		RawJSON:          rawCB,
 	}, "staff-1")
 	if got["ding_conversation_id"] != "cid-1" {
 		t.Fatalf("ding id: %#v", got)
@@ -104,6 +106,9 @@ func TestReceiveDetailFillsGroupFields(t *testing.T) {
 	}
 	if got["is_in_at_list"] != false {
 		t.Fatalf("at list: %#v", got)
+	}
+	if got["raw_callback"] != rawCB {
+		t.Fatalf("raw_callback: %#v", got["raw_callback"])
 	}
 }
 
