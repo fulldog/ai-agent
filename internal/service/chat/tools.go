@@ -89,8 +89,8 @@ func (s *Service) letuiRequest(in CompleteInput, conv *model.Conversation) *letu
 			return nil
 		}
 		conversationID := conv.ID
-		req = letui.ConsoleUnbound(in.Provider, in.Model, func(ctx context.Context, text string) error {
-			return s.AppendAssistant(conversationID, text)
+		req = letui.ConsoleUnbound(in.Provider, in.Model, func(ctx context.Context, d letui.Delivery) error {
+			return s.AppendAssistant(conversationID, d.Text)
 		})
 	}
 	return letui.BindTurn(req)

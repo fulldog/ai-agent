@@ -50,7 +50,7 @@ func (r *Request) ReleaseOwned() {
 }
 
 // ConsoleUnbound 控制台会话没有钉钉群充值配置时的请求。
-func ConsoleUnbound(provider, model string, deliver func(context.Context, string) error) *Request {
+func ConsoleUnbound(provider, model string, deliver DeliverFunc) *Request {
 	return &Request{
 		Endpoint: Endpoint{UnconfiguredText: ConsoleUnboundText},
 		Provider: provider,

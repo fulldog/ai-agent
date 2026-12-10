@@ -35,10 +35,10 @@ func (b *Bot) letuiRequest(data *botCallback, convID uuid.UUID, provider, modelN
 		Provider: provider,
 		Model:    modelName,
 		Wait:     wait,
-		Deliver: func(ctx context.Context, text string) error {
-			sendErr := b.deliverLetui(ctx, openConv, staff, webhook, text)
+		Deliver: func(ctx context.Context, d letui.Delivery) error {
+			sendErr := b.deliverLetui(ctx, openConv, staff, webhook, d)
 			if b != nil && b.chat != nil && convID != uuid.Nil {
-				if err := b.chat.AppendAssistant(convID, text); err != nil && b.log != nil {
+				if err := b.chat.AppendAssistant(convID, d.Text); err != nil && b.log != nil {
 					b.log.Error("letui persist", zap.Error(err), zap.String("conversation_id", convID.String()))
 				}
 			}
@@ -52,20 +52,30 @@ type letuiOutbound struct {
 	Webhook     string
 	OpenConv    string
 	StaffID     string
+	Mobile      string
 	Text        string
 	PostWebhook func(ctx context.Context, webhook string, reply webhookReply) error
 	PostOrg     func(ctx context.Context, openConv, title, text string) error
 }
 
 // deliverLetuiPhase2 先走 sessionWebhook（可高亮 @），失败再走 OrgGroupSend。
-// 主动群发正文仍带 @staffId。官方主动群发不能蓝字 @，但能把结果发出去。
+// 优先用三方返回的手机号 atMobiles；没有手机号再用 staffId。
+// 主动群发正文仍带 @标记（官方主动群发不能蓝字 @，但能把结果发出去）。
 func deliverLetuiPhase2(ctx context.Context, in letuiOutbound) (string, error) {
 	text := strings.TrimSpace(in.Text)
 	if text == "" {
 		return "", ErrGroupMessageText
 	}
+	mobile := strings.TrimSpace(in.Mobile)
 	atIDs := uniqueNonEmpty([]string{in.StaffID})
-	body := appendAtTokens(text, atIDs, false)
+	atMobiles := uniqueNonEmpty([]string{mobile})
+	body := text
+	if len(atMobiles) > 0 {
+		body = appendAtTokens(body, atMobiles, false)
+		atIDs = nil // 有手机号时优先手机号蓝字 @，避免混用
+	} else {
+		body = appendAtTokens(body, atIDs, false)
+	}
 	const title = "充值结果"
 	webhook := strings.TrimSpace(in.Webhook)
 	var webhookErr error
@@ -75,6 +85,7 @@ func deliverLetuiPhase2(ctx context.Context, in letuiOutbound) (string, error) {
 			Text:      body,
 			MsgType:   "text",
 			AtUserIDs: atIDs,
+			AtMobiles: atMobiles,
 		})
 		if webhookErr == nil {
 			return "session_webhook", nil
@@ -95,12 +106,13 @@ func deliverLetuiPhase2(ctx context.Context, in letuiOutbound) (string, error) {
 	return "org_group_send", nil
 }
 
-func (b *Bot) deliverLetui(ctx context.Context, openConv, staff, webhook, text string) error {
+func (b *Bot) deliverLetui(ctx context.Context, openConv, staff, webhook string, d letui.Delivery) error {
 	_, err := deliverLetuiPhase2(ctx, letuiOutbound{
 		Webhook:  webhook,
 		OpenConv: openConv,
 		StaffID:  staff,
-		Text:     text,
+		Mobile:   d.Mobile,
+		Text:     d.Text,
 		PostWebhook: func(ctx context.Context, webhook string, reply webhookReply) error {
 			err := replyWebhook(ctx, webhook, reply)
 			if err != nil && b != nil && b.log != nil {

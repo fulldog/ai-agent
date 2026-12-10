@@ -21,7 +21,7 @@ func TestConsoleLetuiWritesSecondMessage(t *testing.T) {
 		t.Fatalf("text %q", env.Letui.Endpoint.UnconfiguredText)
 	}
 	env.Letui.ReleaseOwned()
-	if err := env.Letui.Deliver(context.Background(), letui.ConsoleUnboundText); err != nil {
+	if err := env.Letui.Deliver(context.Background(), letui.Delivery{Text: letui.ConsoleUnboundText}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.AppendAssistant(conv.ID, "已收到诉求：正在调用充值服务，请稍后并留意后续信息~"); err != nil {

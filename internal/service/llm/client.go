@@ -2,14 +2,13 @@ package llm
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
-	"net/http"
 	"strings"
 	"time"
 
+	"github.com/go-resty/resty/v2"
 	"github.com/webapp/go-app/ai-agent/internal/metrics"
 )
 
@@ -105,7 +104,8 @@ type StreamEvent struct {
 type Client struct {
 	baseURL        string
 	apiKey         string
-	httpClient     *http.Client
+	timeout        time.Duration
+	http           *resty.Client
 	sendThinking   bool // 通义兼容接口需要显式传 enable_thinking
 	enableThinking bool
 }
@@ -114,12 +114,15 @@ func NewClient(baseURL, apiKey string, timeoutSec int) *Client {
 	if timeoutSec <= 0 {
 		timeoutSec = 120
 	}
+	timeout := time.Duration(timeoutSec) * time.Second
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		apiKey:  apiKey,
-		httpClient: &http.Client{
-			Timeout: time.Duration(timeoutSec) * time.Second,
-		},
+		timeout: timeout,
+		http: resty.New().
+			SetTimeout(timeout).
+			SetAuthToken(apiKey).
+			SetHeader("Content-Type", "application/json"),
 	}
 }
 
@@ -139,27 +142,16 @@ func (c *Client) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, erro
 		metrics.ObserveLLM(req.Model, false, status, time.Since(start).Seconds(), pt, ct)
 	}()
 
-	body := c.buildBody(req, false)
-	payload, err := json.Marshal(body)
+	resp, err := c.http.R().
+		SetContext(ctx).
+		SetBody(c.buildBody(req, false)).
+		Post(c.baseURL + "/chat/completions")
 	if err != nil {
 		return nil, err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	c.setHeaders(httpReq)
-	resp, err := c.httpClient.Do(httpReq)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode >= 300 {
-		err = parseAPIError(resp.StatusCode, raw)
+	raw := resp.Body()
+	if resp.IsError() {
+		err = parseAPIError(resp.StatusCode(), raw)
 		return nil, err
 	}
 	var parsed completionResponse
@@ -191,30 +183,27 @@ func (c *Client) ChatStream(ctx context.Context, req ChatRequest, onChunk func(S
 		metrics.ObserveLLM(req.Model, true, status, time.Since(start).Seconds(), usage.PromptTokens, usage.CompletionTokens)
 	}()
 
-	body := c.buildBody(req, true)
-	payload, err := json.Marshal(body)
+	// 流式不能用整体 Timeout 卡死读 body，超时交给 context。
+	streamHTTP := resty.New().
+		SetTimeout(0).
+		SetAuthToken(c.apiKey).
+		SetHeader("Content-Type", "application/json")
+	resp, err := streamHTTP.R().
+		SetContext(ctx).
+		SetBody(c.buildBody(req, true)).
+		SetDoNotParseResponse(true).
+		Post(c.baseURL + "/chat/completions")
 	if err != nil {
 		return nil, err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	c.setHeaders(httpReq)
-	// streaming needs no overall client timeout blocking; use context
-	client := &http.Client{Timeout: 0}
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		raw, _ := io.ReadAll(resp.Body)
-		err = parseAPIError(resp.StatusCode, raw)
+	defer resp.RawBody().Close()
+	if resp.IsError() {
+		raw, _ := io.ReadAll(resp.RawBody())
+		err = parseAPIError(resp.StatusCode(), raw)
 		return nil, err
 	}
 
-	reader := bufio.NewReader(resp.Body)
+	reader := bufio.NewReader(resp.RawBody())
 	var content strings.Builder
 	toolAcc := map[int]*ToolCall{}
 
@@ -322,11 +311,6 @@ func (c *Client) buildBody(req ChatRequest, stream bool) map[string]any {
 		body["enable_thinking"] = c.enableThinking
 	}
 	return body
-}
-
-func (c *Client) setHeaders(req *http.Request) {
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 }
 
 type completionResponse struct {

@@ -49,9 +49,9 @@ dingtalk:
 群「是否支持充值」开启时，每轮都会自动挂上并首轮强制调用 `letui_assistant`（不必再单独勾选该工具）。意图解析成功（`code=0`）时，回复分两段：
 
 1. 立刻 @ 发送者：「已收到诉求：正在调用某服务，请稍后并留意后续信息~」。关键字来自意图里的操作类型，缺省为「充值」。
-2. 后台读取该群档案的充值开关、`recharge_api`、`recharge_token`（控制台「钉钉群」或 `PUT /api/v1/dingtalk/chats/:id/recharge`）。已开启则 POST 该地址，`Authorization: Bearer {token}`，最长约 5 分钟；未开启或地址、Token 为空则不调用，第二段说明本群未开启充值服务。三方结果经模型润色后再 @ 发送者。
+2. 后台读取该群档案的充值开关、`recharge_api`、`recharge_token`（控制台「钉钉群」或 `PUT /api/v1/dingtalk/chats/:id/recharge`）。已开启则 POST 该地址，`Authorization: Bearer {token}`，最长约 5 分钟；未开启或地址、Token 为空则不调用，第二段说明本群未开启充值服务。三方结果经模型润色后再回复。
 
-第二段优先用本轮入站的 `session_webhook` 做高亮 @。webhook 过期或失败时改走 `OrgGroupSend`，正文仍写 `@staffId`（主动群发不能蓝字 @，但结果能发出）。`code=1` 不走二段式。没有全局 `letui` 配置。任务在进程内存中执行，重启后在途任务不会补发。控制台对话同样先回执再落第二条消息；没有钉钉群档案时第二段说明未绑定充值配置。
+第二段优先用本轮入站的 `session_webhook` 发 **text** 做高亮 @：三方 JSON 含 `Mobile`/`mobile` 时用 `at.atMobiles`（对方须在群内且为钉钉绑定手机）；否则回退 `senderStaffId` 的 `at.atUserIds`。webhook 过期或失败时改走 `OrgGroupSend`，正文仍写 `@手机号`/`@staffId`（主动群发不能蓝字 @）。`code=1` 不走二段式。没有全局 `letui` 配置。任务在进程内存中执行，重启后在途任务不会补发。控制台对话同样先回执再落第二条消息；没有钉钉群档案时第二段说明未绑定充值配置。
 
 ## 消息处理
 

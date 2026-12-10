@@ -13,7 +13,16 @@ import (
 	"go.uber.org/zap"
 )
 
-const polishSystem = "你是乐推充值小助手。把三方接口返回整理成给用户的短回复：先给结论，不要开场白，不要编造接口里没有的信息。失败就说明原因。"
+const polishSystem = "你是乐推充值小助手。把三方接口返回整理成给用户的短回复：先给结论，不要开场白，不要编造接口里没有的信息。失败就说明原因。不要输出手机号字段。"
+
+// Delivery 第二段回执。Mobile 来自三方 JSON 的 Mobile/mobile，钉钉用 atMobiles 蓝字 @。
+type Delivery struct {
+	Text   string
+	Mobile string
+}
+
+// DeliverFunc 把第二段正文交给渠道。
+type DeliverFunc func(ctx context.Context, d Delivery) error
 
 // Request 本轮二段式上下文，由钉钉或控制台在调用工具前注入。
 type Request struct {
@@ -21,7 +30,7 @@ type Request struct {
 	Provider string
 	Model    string
 	// Deliver 把第二段正文交给渠道。钉钉负责 @ 与发送，控制台负责落库。
-	Deliver func(ctx context.Context, text string) error
+	Deliver DeliverFunc
 	// Wait 在第一段回复完成前按住第二段。为空则结果一到就投递。
 	Wait    func(context.Context)
 	release func()
@@ -37,7 +46,7 @@ type Job struct {
 	Endpoint  Endpoint
 	Provider  string
 	Model     string
-	Deliver   func(ctx context.Context, text string) error
+	Deliver   DeliverFunc
 	Wait      func(context.Context)
 }
 
@@ -85,7 +94,7 @@ func (r *Runner) run(job Job) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout+30*time.Second)
 	defer cancel()
-	text := r.outcome(ctx, job)
+	out := r.outcome(ctx, job)
 	if job.Wait != nil {
 		job.Wait(context.Background())
 	}
@@ -93,18 +102,18 @@ func (r *Runner) run(job Job) {
 		r.log.Warn("letui result dropped: no deliver", zap.String("job_id", job.ID), zap.String("request_id", job.RequestID))
 		return
 	}
-	if err := job.Deliver(ctx, text); err != nil {
+	if err := job.Deliver(ctx, out); err != nil {
 		r.log.Error("letui deliver", zap.Error(err), zap.String("job_id", job.ID), zap.String("request_id", job.RequestID))
 	}
 }
 
-func (r *Runner) outcome(ctx context.Context, job Job) string {
+func (r *Runner) outcome(ctx context.Context, job Job) Delivery {
 	if !job.Endpoint.Ready() {
 		msg := strings.TrimSpace(job.Endpoint.UnconfiguredText)
 		if msg == "" {
 			msg = GroupUnconfiguredText
 		}
-		return msg
+		return Delivery{Text: msg}
 	}
 	data := bytes.TrimSpace(job.Data)
 	if !json.Valid(data) {
@@ -115,7 +124,7 @@ func (r *Runner) outcome(ctx context.Context, job Job) string {
 		"data":       json.RawMessage(data),
 	})
 	if err != nil {
-		return "调用充值服务失败：无法组装请求"
+		return Delivery{Text: "调用充值服务失败：无法组装请求"}
 	}
 	call := r.Call
 	if call == nil {
@@ -123,9 +132,74 @@ func (r *Runner) outcome(ctx context.Context, job Job) string {
 	}
 	raw, err := call(ctx, job.Endpoint, payload)
 	if err != nil {
-		return r.polish(ctx, job, "调用充值服务失败："+err.Error())
+		return Delivery{Text: r.polish(ctx, job, "调用充值服务失败："+err.Error())}
 	}
-	return r.polish(ctx, job, raw)
+	mobile := ExtractMobile(raw)
+	return Delivery{Text: r.polish(ctx, job, raw), Mobile: mobile}
+}
+
+// ExtractMobile 从三方 JSON 里取 Mobile/mobile。支持顶层或常见嵌套。
+func ExtractMobile(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+		return ""
+	}
+	if m := mobileFromMap(obj); m != "" {
+		return m
+	}
+	for _, key := range []string{"data", "result", "Result", "Data"} {
+		nested, ok := obj[key].(map[string]any)
+		if !ok {
+			continue
+		}
+		if m := mobileFromMap(nested); m != "" {
+			return m
+		}
+	}
+	return ""
+}
+
+func mobileFromMap(obj map[string]any) string {
+	for _, key := range []string{"Mobile", "mobile", "MOBILE"} {
+		switch v := obj[key].(type) {
+		case string:
+			if m := normalizeMobile(v); m != "" {
+				return m
+			}
+		case float64:
+			s := fmt.Sprintf("%.0f", v)
+			if m := normalizeMobile(s); m != "" {
+				return m
+			}
+		case json.Number:
+			if m := normalizeMobile(v.String()); m != "" {
+				return m
+			}
+		}
+	}
+	return ""
+}
+
+func normalizeMobile(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	out := b.String()
+	if len(out) < 7 {
+		return ""
+	}
+	return out
 }
 
 func (r *Runner) polish(ctx context.Context, job Job, raw string) string {

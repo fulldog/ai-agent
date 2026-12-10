@@ -1,14 +1,13 @@
 package embed
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"strings"
 	"time"
+
+	"github.com/go-resty/resty/v2"
 )
 
 type Client struct {
@@ -16,16 +15,22 @@ type Client struct {
 	apiKey     string
 	model      string
 	dimensions int
-	httpClient *http.Client
+	http       *resty.Client
 }
 
 func NewClient(baseURL, apiKey, model string, dimensions int) *Client {
+	httpClient := resty.New().
+		SetTimeout(60*time.Second).
+		SetHeader("Content-Type", "application/json")
+	if strings.TrimSpace(apiKey) != "" {
+		httpClient.SetAuthToken(apiKey)
+	}
 	return &Client{
 		baseURL:    strings.TrimRight(baseURL, "/"),
 		apiKey:     apiKey,
 		model:      model,
 		dimensions: dimensions,
-		httpClient: &http.Client{Timeout: 60 * time.Second},
+		http:       httpClient,
 	}
 }
 
@@ -36,33 +41,19 @@ func (c *Client) Embed(ctx context.Context, texts []string) ([][]float32, error)
 	if len(texts) == 0 {
 		return nil, nil
 	}
-	body := map[string]any{
-		"model": c.model,
-		"input": texts,
-	}
-	payload, err := json.Marshal(body)
+	resp, err := c.http.R().
+		SetContext(ctx).
+		SetBody(map[string]any{
+			"model": c.model,
+			"input": texts,
+		}).
+		Post(c.baseURL + "/embeddings")
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/embeddings", bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if c.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.apiKey)
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("embed error %d: %s", resp.StatusCode, string(raw))
+	raw := resp.Body()
+	if resp.IsError() {
+		return nil, fmt.Errorf("embed error %d: %s", resp.StatusCode(), string(raw))
 	}
 	var parsed embedResponse
 	if err := json.Unmarshal(raw, &parsed); err != nil {

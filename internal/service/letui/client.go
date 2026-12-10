@@ -1,17 +1,19 @@
 package letui
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
-	"net/http"
 	"strings"
 	"time"
+
+	"github.com/go-resty/resty/v2"
 )
 
 // Timeout 三方充值接口最长等待时间。
 const Timeout = 5 * time.Minute
+
+const maxBodyBytes = 32 << 10
 
 const (
 	// GroupUnconfiguredText 群未开启充值或缺少地址/Token 时的第二段回复。
@@ -40,28 +42,32 @@ func Call(ctx context.Context, ep Endpoint, payload []byte) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSpace(ep.API), bytes.NewReader(payload))
+
+	client := resty.New().
+		SetTimeout(Timeout).
+		SetHeader("Content-Type", "application/json").
+		SetAuthToken(strings.TrimSpace(ep.Token))
+
+	resp, err := client.R().
+		SetContext(ctx).
+		SetBody(payload).
+		SetDoNotParseResponse(true).
+		Post(strings.TrimSpace(ep.API))
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(ep.Token))
-	client := &http.Client{Timeout: Timeout}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<10))
+	defer resp.RawBody().Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.RawBody(), maxBodyBytes))
 	if err != nil {
 		return "", err
 	}
 	body := strings.TrimSpace(string(raw))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if resp.IsError() {
 		if body == "" {
-			body = resp.Status
+			body = resp.Status()
 		}
-		return "", fmt.Errorf("充值接口返回 %d：%s", resp.StatusCode, body)
+		return "", fmt.Errorf("充值接口返回 %d：%s", resp.StatusCode(), body)
 	}
 	if body == "" {
 		return "", fmt.Errorf("充值接口返回空内容")

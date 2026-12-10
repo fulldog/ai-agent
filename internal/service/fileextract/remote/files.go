@@ -8,11 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime/multipart"
-	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/go-resty/resty/v2"
 )
 
 // chatExtractTimeout 是通义 qwen-long 回放全文的上限。
@@ -29,9 +29,10 @@ type FileObject struct {
 
 // FilesClient OpenAI 兼容 /files（Kimi / 通义兼容模式）。
 type FilesClient struct {
-	BaseURL    string
-	APIKey     string
-	HTTPClient *http.Client
+	BaseURL string
+	APIKey  string
+	Timeout time.Duration
+	http    *resty.Client
 }
 
 func NewFilesClient(baseURL, apiKey string, timeout time.Duration) *FilesClient {
@@ -41,9 +42,10 @@ func NewFilesClient(baseURL, apiKey string, timeout time.Duration) *FilesClient 
 	return &FilesClient{
 		BaseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		APIKey:  strings.TrimSpace(apiKey),
-		HTTPClient: &http.Client{
-			Timeout: timeout,
-		},
+		Timeout: timeout,
+		http: resty.New().
+			SetTimeout(timeout).
+			SetAuthToken(strings.TrimSpace(apiKey)),
 	}
 }
 
@@ -61,38 +63,18 @@ func (c *FilesClient) Upload(ctx context.Context, filename string, data []byte, 
 	// 部分网关对 Content-Disposition 非 ASCII 文件名解析失败，导致无 id；上传用安全名。
 	uploadName := sanitizeUploadFilename(baseName)
 
-	var body bytes.Buffer
-	w := multipart.NewWriter(&body)
-	part, err := w.CreateFormFile("file", uploadName)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := part.Write(data); err != nil {
-		return nil, err
-	}
-	if err := w.WriteField("purpose", purpose); err != nil {
-		return nil, err
-	}
-	if err := w.Close(); err != nil {
-		return nil, err
-	}
-
 	url := c.BaseURL + "/files"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, &body)
+	resp, err := c.http.R().
+		SetContext(ctx).
+		SetFileReader("file", uploadName, bytes.NewReader(data)).
+		SetFormData(map[string]string{"purpose": purpose}).
+		Post(url)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	req.Header.Set("Content-Type", w.FormDataContentType())
-
-	resp, err := c.HTTPClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("upload files HTTP %d url=%s: %s", resp.StatusCode, url, truncate(string(raw), 800))
+	raw := resp.Body()
+	if resp.IsError() {
+		return nil, fmt.Errorf("upload files HTTP %d url=%s: %s", resp.StatusCode(), url, truncate(string(raw), 800))
 	}
 	fo, err := parseFileObject(raw)
 	if err != nil {
@@ -181,38 +163,30 @@ func jsonString(raw json.RawMessage) string {
 
 // Content 拉取 file-extract 解析正文（Kimi 支持；通义可能不支持）。
 func (c *FilesClient) Content(ctx context.Context, fileID string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/files/"+fileID+"/content", nil)
+	resp, err := c.http.R().
+		SetContext(ctx).
+		Get(c.BaseURL + "/files/" + fileID + "/content")
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	resp, err := c.HTTPClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("files content HTTP %d: %s", resp.StatusCode, truncate(string(raw), 500))
+	raw := resp.Body()
+	if resp.IsError() {
+		return "", fmt.Errorf("files content HTTP %d: %s", resp.StatusCode(), truncate(string(raw), 500))
 	}
 	return string(raw), nil
 }
 
 // Retrieve 查询文件状态。
 func (c *FilesClient) Retrieve(ctx context.Context, fileID string) (*FileObject, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/files/"+fileID, nil)
+	resp, err := c.http.R().
+		SetContext(ctx).
+		Get(c.BaseURL + "/files/" + fileID)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	resp, err := c.HTTPClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("files retrieve HTTP %d: %s", resp.StatusCode, truncate(string(raw), 500))
+	raw := resp.Body()
+	if resp.IsError() {
+		return nil, fmt.Errorf("files retrieve HTTP %d: %s", resp.StatusCode(), truncate(string(raw), 500))
 	}
 	var fo FileObject
 	if err := json.Unmarshal(raw, &fo); err != nil {
@@ -268,32 +242,30 @@ func (c *FilesClient) ChatWithFileID(ctx context.Context, model, fileID, userPro
 		"temperature": 0,
 		"stream":      true,
 	}
-	rawBody, err := json.Marshal(payload)
-	if err != nil {
-		return "", err
-	}
 	chatCtx, cancel := context.WithTimeout(ctx, c.chatDeadline())
 	defer cancel()
-	req, err := http.NewRequestWithContext(chatCtx, http.MethodPost, c.BaseURL+"/chat/completions", bytes.NewReader(rawBody))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	req.Header.Set("Content-Type", "application/json")
 	// Timeout 含读 body。非流式长文档会在响应头到达前耗尽 180s。
-	resp, err := (&http.Client{Timeout: 0}).Do(req)
+	resp, err := resty.New().
+		SetTimeout(0).
+		SetAuthToken(c.APIKey).
+		SetHeader("Content-Type", "application/json").
+		R().
+		SetContext(chatCtx).
+		SetBody(payload).
+		SetDoNotParseResponse(true).
+		Post(c.BaseURL + "/chat/completions")
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 800))
-		return "", fmt.Errorf("chat with file HTTP %d: %s", resp.StatusCode, truncate(string(raw), 500))
+	defer resp.RawBody().Close()
+	if resp.IsError() {
+		raw, _ := io.ReadAll(io.LimitReader(resp.RawBody(), 800))
+		return "", fmt.Errorf("chat with file HTTP %d: %s", resp.StatusCode(), truncate(string(raw), 500))
 	}
-	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
-		return readChatStream(resp.Body)
+	if strings.Contains(strings.ToLower(resp.Header().Get("Content-Type")), "text/event-stream") {
+		return readChatStream(resp.RawBody())
 	}
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(resp.RawBody())
 	if err != nil {
 		return "", err
 	}
@@ -301,8 +273,8 @@ func (c *FilesClient) ChatWithFileID(ctx context.Context, model, fileID, userPro
 }
 
 func (c *FilesClient) chatDeadline() time.Duration {
-	if c != nil && c.HTTPClient != nil && c.HTTPClient.Timeout > chatExtractTimeout {
-		return c.HTTPClient.Timeout
+	if c != nil && c.Timeout > chatExtractTimeout {
+		return c.Timeout
 	}
 	return chatExtractTimeout
 }

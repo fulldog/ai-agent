@@ -22,6 +22,26 @@ func TestAckText(t *testing.T) {
 	}
 }
 
+func TestExtractMobile(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{`{"Mobile":"138-0013-8000"}`, "13800138000"},
+		{`{"mobile":"13900139000"}`, "13900139000"},
+		{`{"data":{"Mobile":"13700137000"}}`, "13700137000"},
+		{`{"ok":true}`, ""},
+		{`not-json`, ""},
+		{``, ""},
+	}
+	for _, tc := range cases {
+		if got := ExtractMobile(tc.in); got != tc.want {
+			t.Fatalf("ExtractMobile(%s)=%q want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestCall(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -61,14 +81,14 @@ func TestCall(t *testing.T) {
 
 func TestRunnerUnconfiguredAndSuccess(t *testing.T) {
 	var mu sync.Mutex
-	var got []string
+	var got []Delivery
 	r := NewRunner(nil, nil)
 	r.Call = func(ctx context.Context, ep Endpoint, payload []byte) (string, error) {
-		return `{"status":"ok"}`, nil
+		return `{"status":"ok","Mobile":"13800138000"}`, nil
 	}
-	deliver := func(ctx context.Context, text string) error {
+	deliver := func(ctx context.Context, d Delivery) error {
 		mu.Lock()
-		got = append(got, text)
+		got = append(got, d)
 		mu.Unlock()
 		return nil
 	}
@@ -94,12 +114,23 @@ func TestRunnerUnconfiguredAndSuccess(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("got %#v", got)
 	}
-	if got[0] != GroupUnconfiguredText && got[1] != GroupUnconfiguredText {
+	var texts []string
+	var sawMobile bool
+	for _, d := range got {
+		texts = append(texts, d.Text)
+		if d.Mobile == "13800138000" {
+			sawMobile = true
+		}
+	}
+	if texts[0] != GroupUnconfiguredText && texts[1] != GroupUnconfiguredText {
 		t.Fatalf("missing unconfigured: %#v", got)
 	}
-	joined := strings.Join(got, "\n")
+	joined := strings.Join(texts, "\n")
 	if !strings.Contains(joined, `"status":"ok"`) {
 		t.Fatalf("missing api body: %#v", got)
+	}
+	if !sawMobile {
+		t.Fatalf("expected Mobile from api: %#v", got)
 	}
 }
 
@@ -113,7 +144,7 @@ func TestRunnerWaitsUntilTurnReleased(t *testing.T) {
 	r.Submit(Job{
 		Endpoint: Endpoint{Enabled: true, API: "http://example", Token: "t"},
 		Wait:     wait,
-		Deliver: func(ctx context.Context, text string) error {
+		Deliver: func(ctx context.Context, d Delivery) error {
 			close(done)
 			return nil
 		},
@@ -139,8 +170,8 @@ func TestRunnerCallErrorStillDelivers(t *testing.T) {
 	done := make(chan string, 1)
 	r.Submit(Job{
 		Endpoint: Endpoint{Enabled: true, API: "http://example", Token: "t"},
-		Deliver: func(ctx context.Context, text string) error {
-			done <- text
+		Deliver: func(ctx context.Context, d Delivery) error {
+			done <- d.Text
 			return nil
 		},
 	})

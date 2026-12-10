@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/go-resty/resty/v2"
 	"github.com/webapp/go-app/ai-agent/internal/config"
 )
 
@@ -32,28 +32,22 @@ func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/models", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
-	client := &http.Client{
-		Timeout: 8 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	client := resty.New().
+		SetTimeout(8 * time.Second).
+		SetAuthToken(c.apiKey).
+		SetRedirectPolicy(resty.RedirectPolicyFunc(func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
-		},
-	}
-	resp, err := client.Do(req)
+		}))
+	resp, err := client.R().SetContext(ctx).Get(c.baseURL + "/models")
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, err
+	raw := resp.Body()
+	if len(raw) > 1<<20 {
+		raw = raw[:1<<20]
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("list models: status %d", resp.StatusCode)
+	if resp.IsError() {
+		return nil, fmt.Errorf("list models: status %d", resp.StatusCode())
 	}
 	return parseModelIDs(raw)
 }

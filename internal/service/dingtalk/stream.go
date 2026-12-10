@@ -1,18 +1,17 @@
 package dingtalk
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/go-resty/resty/v2"
 	"github.com/gorilla/websocket"
 	"go.uber.org/zap"
 )
@@ -150,34 +149,25 @@ type openResponse struct {
 }
 
 func registerStream(ctx context.Context, clientID, clientSecret string) (endpoint, ticket string, err error) {
-	body, err := json.Marshal(map[string]any{
-		"clientId":     clientID,
-		"clientSecret": clientSecret,
-		"ua":           streamUA,
-		"subscriptions": []map[string]string{
-			{"type": frameTypeCallback, "topic": topicBotMessages},
-		},
-	})
-	if err != nil {
-		return "", "", fmt.Errorf("marshal stream open: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, streamOpenURL, bytes.NewReader(body))
-	if err != nil {
-		return "", "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := resty.New().
+		SetTimeout(10*time.Second).
+		SetHeader("Content-Type", "application/json").
+		SetHeader("Accept", "application/json").
+		R().
+		SetContext(ctx).
+		SetBody(map[string]any{
+			"clientId":     clientID,
+			"clientSecret": clientSecret,
+			"ua":           streamUA,
+			"subscriptions": []map[string]string{
+				{"type": frameTypeCallback, "topic": topicBotMessages},
+			},
+		}).
+		Post(streamOpenURL)
 	if err != nil {
 		return "", "", fmt.Errorf("stream connections/open: %w", err)
 	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", "", fmt.Errorf("read stream connections/open: %w", err)
-	}
-	return parseOpenResponse(resp.StatusCode, raw)
+	return parseOpenResponse(resp.StatusCode(), resp.Body())
 }
 
 func parseOpenResponse(status int, raw []byte) (endpoint, ticket string, err error) {

@@ -1,12 +1,10 @@
 package dingtalk
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,6 +16,7 @@ import (
 	dingtalkrobot "github.com/alibabacloud-go/dingtalk/robot_1_0"
 	util "github.com/alibabacloud-go/tea-utils/v2/service"
 	"github.com/alibabacloud-go/tea/tea"
+	"github.com/go-resty/resty/v2"
 	"github.com/google/uuid"
 )
 
@@ -27,7 +26,6 @@ type openAPI struct {
 	clientID     string
 	clientSecret string
 	robotCode    string
-	http         *http.Client
 	oauth        *dingtalkoauth2.Client
 	card         *dingtalkcard.Client
 	robot        *dingtalkrobot.Client
@@ -50,7 +48,6 @@ func newOpenAPI(clientID, clientSecret string) *openAPI {
 		clientID:     clientID,
 		clientSecret: clientSecret,
 		robotCode:    clientID,
-		http:         &http.Client{Timeout: 20 * time.Second},
 	}
 	var errs []error
 	oauth, err := dingtalkoauth2.NewClient(dingClientConfig())
@@ -235,6 +232,7 @@ type webhookReply struct {
 	Text      string
 	MsgType   string // markdown|text，默认 markdown
 	AtUserIDs []string
+	AtMobiles []string
 	AtAll     bool
 }
 
@@ -270,34 +268,29 @@ func replyWebhook(ctx context.Context, webhook string, reply webhookReply) error
 		return fmt.Errorf("unsupported webhook msgtype: %s", msgType)
 	}
 	ids := uniqueNonEmpty(reply.AtUserIDs)
-	if reply.AtAll || len(ids) > 0 {
-		// 群聊 @：at 字段 + 正文含 @userid/@所有人（钉钉要求两边都有）。
+	mobiles := uniqueNonEmpty(reply.AtMobiles)
+	if reply.AtAll || len(ids) > 0 || len(mobiles) > 0 {
+		// 群聊 @：at 字段 + 正文含 @userid/@手机号/@所有人（钉钉要求两边都有）。
+		// text 类型 + atMobiles/atUserIds 才有蓝字高亮。
 		payload["at"] = map[string]any{
 			"atUserIds": ids,
+			"atMobiles": mobiles,
 			"isAtAll":   reply.AtAll,
 		}
 	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("marshal session webhook: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webhook, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "*/*")
-	resp, err := (&http.Client{Timeout: 8 * time.Second}).Do(req)
+	resp, err := resty.New().
+		SetTimeout(8*time.Second).
+		SetHeader("Content-Type", "application/json").
+		SetHeader("Accept", "*/*").
+		R().
+		SetContext(ctx).
+		SetBody(payload).
+		Post(webhook)
 	if err != nil {
 		return fmt.Errorf("session webhook: %w", err)
 	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return fmt.Errorf("read session webhook: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("session webhook: status=%d body=%s", resp.StatusCode, string(raw))
+	if resp.StatusCode() != http.StatusOK {
+		return fmt.Errorf("session webhook: status=%d body=%s", resp.StatusCode(), string(resp.Body()))
 	}
 	return nil
 }
