@@ -253,6 +253,9 @@ func receiveDetail(data *botCallback, uid string) map[string]any {
 		"conversation_type":    data.ConversationType,
 		"group":                isGroup(data.ConversationType),
 		"is_in_at_list":        data.inAtList(),
+		"robot_code":           strings.TrimSpace(data.RobotCode),
+		"chatbot_user_id":      strings.TrimSpace(data.ChatbotUserID),
+		"chatbot_corp_id":      strings.TrimSpace(data.ChatbotCorpID),
 		"raw_text":             "", // filled by caller with preview
 		"raw_callback":         strings.TrimSpace(data.RawJSON),
 	}

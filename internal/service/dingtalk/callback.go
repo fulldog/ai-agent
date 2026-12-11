@@ -21,6 +21,12 @@ type botCallback struct {
 	SessionWebhook    string       `json:"sessionWebhook"`
 	Text              botText      `json:"text"`
 	MsgType           string       `json:"msgtype"`
+	// RobotCode 机器人编码，企业内部应用通常等于 Client ID。
+	RobotCode string `json:"robotCode"`
+	// ChatbotUserID 机器人在本条回调里的加密用户 ID（常与 atUsers 中机器人项一致）。
+	ChatbotUserID string `json:"chatbotUserId"`
+	// ChatbotCorpID 机器人所属企业 corpId。
+	ChatbotCorpID string `json:"chatbotCorpId"`
 	// RawJSON 入站原始报文（解析后的对象 JSON，不含外层字符串转义）。不参与反序列化。
 	RawJSON string `json:"-"`
 }

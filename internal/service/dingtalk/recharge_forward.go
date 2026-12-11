@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/webapp/go-app/ai-agent/internal/model"
@@ -31,9 +32,9 @@ type WxCallbackReqData struct {
 	Msg        string   `json:"msg"`
 	Msgid      string   `json:"msgid"`
 	RoomWxid   string   `json:"room_wxid"`
-	Timestamp  string   `json:"timestamp"`
+	Timestamp  int64    `json:"timestamp"`
 	ToWxid     string   `json:"to_wxid"`
-	WxType     string   `json:"wx_type"`
+	WxType     int      `json:"wx_type"`
 	RawMsg     string   `json:"raw_msg"`
 	Wxid       string   `json:"wxid"`
 }
@@ -56,23 +57,20 @@ func WrapRechargePayload(in RechargeForwardInput) ([]byte, error) {
 	// 占位实现：打通转发链路；字段全集按上方伪代码补齐。
 	return json.Marshal(WxCallbackReq{
 		Data: WxCallbackReqData{
-			AtUserList: nil,
-			FromWxid:   "",
+			AtUserList: []string{in.Data.RobotCode},
+			FromWxid:   in.Data.SenderUnionID,
 			IsPc:       1,
-			Msg:        "",
+			Msg:        in.Data.Text.Content,
 			Msgid:      in.Data.MsgID,
-			RoomWxid:   "",
-			Timestamp:  "",
-			ToWxid:     "",
-			WxType:     "",
-			RawMsg:     "",
-			Wxid:       "",
+			RoomWxid:   in.Data.ConversationID,
+			Timestamp:  time.Now().Unix(),
+			ToWxid:     in.Data.SenderUnionID,
+			WxType:     10,
+			RawMsg:     in.Data.RawJSON,
+			Wxid:       in.Data.RobotCode,
 		},
-		Type:        "",
-		ClientId:    0,
-		Wxid:        "",
-		RequestHost: "",
-		WxName:      "",
+		Type: "MT_RECV_TEXT_MSG",
+		Wxid: in.Data.RobotCode,
 	})
 }
 
