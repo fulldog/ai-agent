@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -42,6 +43,21 @@ func TestWrapRechargePayload(t *testing.T) {
 	}
 }
 
+func TestRechargeForwardOK(t *testing.T) {
+	if !rechargeForwardOK(`{"StatusCode":0,"DoResult":"ok","UseTime":0}`) {
+		t.Fatal("expected ok")
+	}
+	if rechargeForwardOK(`{"StatusCode":1,"DoResult":"fail","UseTime":0}`) {
+		t.Fatal("expected fail status")
+	}
+	if rechargeForwardOK(`not-json`) {
+		t.Fatal("expected bad json fail")
+	}
+	if rechargeForwardOK("") {
+		t.Fatal("expected empty fail")
+	}
+}
+
 func TestTryRechargeForwardDisabled(t *testing.T) {
 	db := openChatDB(t)
 	b := &Bot{db: db, log: zap.NewNop()}
@@ -56,10 +72,6 @@ func TestTryRechargeForwardDisabled(t *testing.T) {
 }
 
 func TestTryRechargeForwardPosts(t *testing.T) {
-	prevAsync := rechargeForwardAsync
-	rechargeForwardAsync = false
-	t.Cleanup(func() { rechargeForwardAsync = prevAsync })
-
 	var gotBody atomic.Value
 	third := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
@@ -68,13 +80,14 @@ func TestTryRechargeForwardPosts(t *testing.T) {
 			t.Errorf("auth %q", r.Header.Get("Authorization"))
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"msg":"ok","Mobile":"13800138000"}`))
+		_, _ = w.Write([]byte(`{"StatusCode":0,"DoResult":"ok","UseTime":0}`))
 	}))
 	t.Cleanup(third.Close)
 
-	var webhookHits atomic.Int32
+	var webhookBodies []string
 	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		webhookHits.Add(1)
+		raw, _ := io.ReadAll(r.Body)
+		webhookBodies = append(webhookBodies, string(raw))
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{}`))
 	}))
@@ -110,6 +123,9 @@ func TestTryRechargeForwardPosts(t *testing.T) {
 	if tr.outcome != "recharge_forward" {
 		t.Fatalf("outcome %q", tr.outcome)
 	}
+	if tr.reply != rechargeForwardAckText {
+		t.Fatalf("reply %q", tr.reply)
+	}
 	body, _ := gotBody.Load().(string)
 	if body == "" || !json.Valid([]byte(body)) {
 		t.Fatalf("third body %q", body)
@@ -121,16 +137,64 @@ func TestTryRechargeForwardPosts(t *testing.T) {
 	if payload.Data.Msgid != "msg-fwd" {
 		t.Fatalf("payload %+v", payload)
 	}
-	if webhookHits.Load() < 1 {
-		t.Fatal("expected webhook ack or phase2")
+	if len(webhookBodies) != 1 {
+		t.Fatalf("webhook hits=%d bodies=%v", len(webhookBodies), webhookBodies)
+	}
+	if !strings.Contains(webhookBodies[0], "已收到指令") {
+		t.Fatalf("webhook body %q", webhookBodies[0])
+	}
+}
+
+func TestTryRechargeForwardStatusFail(t *testing.T) {
+	third := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"StatusCode":1,"DoResult":"fail","UseTime":0}`))
+	}))
+	t.Cleanup(third.Close)
+
+	var webhookBodies []string
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		webhookBodies = append(webhookBodies, string(raw))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(webhook.Close)
+
+	db := openChatDB(t)
+	if err := db.AutoMigrate(&model.Message{}, &model.RequestLog{}); err != nil {
+		t.Fatal(err)
+	}
+	b := &Bot{db: db, log: zap.NewNop()}
+	row := model.DingTalkChat{ConversationID: "cid-fail", Title: "充值群", ConversationType: "2"}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.SetChatRecharge(row.ID, true, third.URL, "tok"); err != nil {
+		t.Fatal(err)
+	}
+
+	tr := &msgTrace{requestID: "req-fail"}
+	handled := b.tryRechargeForward(context.Background(), &botCallback{
+		MsgID:          "msg-fail",
+		ConversationID: "cid-fail",
+		SenderStaffID:  "staff-1",
+		SessionWebhook: webhook.URL,
+		MsgType:        "text",
+		Text:           botText{Content: "充100"},
+	}, tr, &model.Conversation{ID: uuid.New()}, "充100")
+	if !handled {
+		t.Fatal("expected handled")
+	}
+	if tr.reply != rechargeForwardFailText {
+		t.Fatalf("reply %q", tr.reply)
+	}
+	if len(webhookBodies) != 1 || !strings.Contains(webhookBodies[0], "调用失败") {
+		t.Fatalf("webhook %v", webhookBodies)
 	}
 }
 
 func TestTryRechargeForwardUnconfigured(t *testing.T) {
-	prevAsync := rechargeForwardAsync
-	rechargeForwardAsync = false
-	t.Cleanup(func() { rechargeForwardAsync = prevAsync })
-
 	db := openChatDB(t)
 	if err := db.AutoMigrate(&model.Message{}, &model.RequestLog{}); err != nil {
 		t.Fatal(err)

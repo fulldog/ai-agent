@@ -7,17 +7,38 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/webapp/go-app/ai-agent/internal/model"
 	"github.com/webapp/go-app/ai-agent/internal/service/letui"
 	"go.uber.org/zap"
 )
 
-// rechargeForwardAsync 为 false 时同步执行转发（仅测试）。
-var rechargeForwardAsync = true
+const (
+	rechargeForwardAckText  = "已收到指令：正在调用内部服务，请稍后并留意后续信息~"
+	rechargeForwardFailText = "调用失败，请稍后重试。"
+)
 
 // rechargeCall 可替换 HTTP 调用，测试用。
 var rechargeCall = letui.Call
+
+// rechargeForwardResult 三方转发接口返回。
+type rechargeForwardResult struct {
+	StatusCode int    `json:"StatusCode"`
+	DoResult   string `json:"DoResult"`
+	UseTime    int    `json:"UseTime"`
+}
+
+// rechargeForwardOK 解析三方正文：StatusCode=0 视为受理成功。
+func rechargeForwardOK(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return false
+	}
+	var r rechargeForwardResult
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		return false
+	}
+	return r.StatusCode == 0
+}
 
 // RechargeForwardInput 包装器入参：清洗后的正文 + 本轮钉钉回调。
 type RechargeForwardInput struct {
@@ -97,6 +118,7 @@ func (b *Bot) chatRechargeEndpoint(conversationID string) letui.Endpoint {
 }
 
 // tryRechargeForward 充值群早退：包装后转发三方，跳过 RAG/LLM。
+// 先调三方，再按 StatusCode 回一条；调用完成前不回复。
 // 返回 true 表示本轮已处理完毕，调用方应直接 return。
 func (b *Bot) tryRechargeForward(ctx context.Context, data *botCallback, tr *msgTrace, conv *model.Conversation, query string) bool {
 	if b == nil || data == nil {
@@ -147,7 +169,7 @@ func (b *Bot) tryRechargeForward(ctx context.Context, data *botCallback, tr *msg
 		if b.log != nil {
 			b.log.Error("wrap recharge payload", zap.Error(err), zap.String("request_id", requestID))
 		}
-		_ = b.failReply(ctx, data, "组装充值请求失败，请稍后重试。", tr)
+		_ = b.failReply(ctx, data, rechargeForwardFailText, tr)
 		return true
 	}
 
@@ -158,61 +180,31 @@ func (b *Bot) tryRechargeForward(ctx context.Context, data *botCallback, tr *msg
 		}
 	}
 
-	ack := letui.AckText("内部")
-	b.persistOutbound(tr, ack)
-	if err := b.sendOutbound(ctx, data, ack); err != nil && b.log != nil {
-		b.log.Warn("recharge ack outbound", zap.Error(err), zap.String("request_id", requestID))
-	}
-
-	openConv := strings.TrimSpace(data.ConversationID)
-	staff := strings.TrimSpace(data.SenderStaffID)
-	webhook := strings.TrimSpace(data.SessionWebhook)
-	var convID uuid.UUID
-	if conv != nil {
-		convID = conv.ID
-	}
-	run := func() {
-		b.forwardRecharge(ep, payload, requestID, openConv, staff, webhook, convID)
-	}
-	if rechargeForwardAsync {
-		go run()
-	} else {
-		run()
-	}
-	return true
-}
-
-func (b *Bot) forwardRecharge(ep letui.Endpoint, payload []byte, requestID, openConv, staff, webhook string, convID uuid.UUID) {
-	defer func() {
-		if rec := recover(); rec != nil && b != nil && b.log != nil {
-			b.log.Error("recharge forward panic", zap.Any("panic", rec), zap.String("request_id", requestID))
-		}
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), letui.Timeout)
-	defer cancel()
-
 	call := rechargeCall
 	if call == nil {
 		call = letui.Call
 	}
-	raw, err := call(ctx, ep, payload)
-	text := strings.TrimSpace(raw)
-	mobile := ""
-	if err != nil {
-		text = "调用充值服务失败：" + err.Error()
-		if b != nil && b.log != nil {
-			b.log.Warn("recharge forward call", zap.Error(err), zap.String("request_id", requestID))
+	raw, callErr := call(ctx, ep, payload)
+	ok := callErr == nil && rechargeForwardOK(raw)
+	reply := rechargeForwardFailText
+	if ok {
+		reply = rechargeForwardAckText
+	}
+	detail := map[string]any{
+		"ok":    ok,
+		"body":  previewText(raw, b.previewMax),
+		"reply": reply,
+	}
+	if callErr != nil {
+		detail["error"] = callErr.Error()
+		if b.log != nil {
+			b.log.Warn("recharge forward call", zap.Error(callErr), zap.String("request_id", requestID))
 		}
-	} else {
-		mobile = letui.ExtractMobile(raw)
-		if text == "" {
-			text = "充值服务没有返回可展示的结果。"
-		}
 	}
-	if b == nil {
-		return
-	}
-	if err := b.deliverLetui(ctx, openConv, staff, webhook, letui.Delivery{Text: text, Mobile: mobile}); err != nil && b.log != nil {
-		b.log.Error("recharge forward deliver", zap.Error(err), zap.String("request_id", requestID))
-	}
+	b.recordStep(tr, stepLLMRequest, eventRechargeForward, detail,
+		zap.Bool("ok", ok),
+		zap.String("reply", reply),
+	)
+	_ = b.failReply(ctx, data, reply, tr)
+	return true
 }

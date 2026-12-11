@@ -48,11 +48,11 @@ dingtalk:
 
 群「是否支持充值」开启时，钉钉入站在落会话之后、RAG/LLM 之前早退：
 
-1. 立刻回执：「已收到诉求：正在调用充值服务，请稍后并留意后续信息~」。
-2. 用 `WrapRechargePayload` 包装本轮消息（字段约定见代码内伪代码；当前为可转发占位 JSON），后台 POST 群档案的 `recharge_api`，`Authorization: Bearer {recharge_token}`，最长约 5 分钟。地址或 Token 为空则不调用，直接说明本群未开启充值服务。
-3. 三方返回（或失败说明）再经 `session_webhook` / `OrgGroupSend` 回群；**不再走意图工具、不再润色、不进 `reply_mode`**。
+1. 用 `WrapRechargePayload` 包装本轮消息，同步 POST 群档案的 `recharge_api`，`Authorization: Bearer {recharge_token}`（调用完成前不回复钉钉）。地址或 Token 为空则不调用，直接说明本群未开启充值服务。
+2. 三方返回形如 `{"StatusCode":0,"DoResult":"ok","UseTime":0}`：`StatusCode=0` 回「已收到指令：正在调用内部服务，请稍后并留意后续信息~」；否则（含 HTTP/解析失败）回「调用失败，请稍后重试。」
+3. **不再走意图工具、不再润色、不进 `reply_mode`**；本轮只回这一条。
 
-第二段优先用本轮入站的 `session_webhook` 发 **text** 做高亮 @：三方 JSON 含 `Mobile`/`mobile` 时用 `at.atMobiles`；否则回退 `senderStaffId` 的 `at.atUserIds`。webhook 失败时改走 `OrgGroupSend`。没有全局 `letui` 配置。任务在进程内存中执行，重启后在途任务不会补发。
+回执走本轮 `session_webhook`（可带 `senderStaffId` 蓝字 @）；失败时可降级 `OrgGroupSend`。没有全局 `letui` 配置。
 
 控制台对话仍可挂 `letui_assistant` 走原二段式（意图解析 + 后台调用 + 润色）；没有钉钉群档案时第二段说明未绑定充值配置。
 
