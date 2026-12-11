@@ -39,12 +39,13 @@ type WxCallbackReqData struct {
 	Wxid       string   `json:"wxid"`
 }
 type WxCallbackReq struct {
-	Data        WxCallbackReqData `json:"data"`
-	Type        string            `json:"type"`
-	ClientId    int               `json:"client_id"`
-	Wxid        string            `json:"wxid"`
-	RequestHost string            `json:"request_host"`
-	WxName      string            `json:"wx_name"`
+	Data           WxCallbackReqData `json:"data"`
+	Type           string            `json:"type"`
+	ClientId       int               `json:"client_id"`
+	Wxid           string            `json:"wxid"`
+	RequestHost    string            `json:"request_host"`
+	WxName         string            `json:"wx_name"`
+	SessionWebhook string            `json:"SessionWebhook"`
 }
 
 // WrapRechargePayload 把入站消息包装成三方 POST body。
@@ -69,8 +70,9 @@ func WrapRechargePayload(in RechargeForwardInput) ([]byte, error) {
 			RawMsg:     in.Data.RawJSON,
 			Wxid:       in.Data.RobotCode,
 		},
-		Type: "MT_RECV_TEXT_MSG",
-		Wxid: in.Data.RobotCode,
+		Type:           "MT_RECV_TEXT_MSG",
+		Wxid:           in.Data.RobotCode,
+		SessionWebhook: in.Data.SessionWebhook,
 	})
 }
 
