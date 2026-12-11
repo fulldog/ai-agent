@@ -49,7 +49,7 @@ dingtalk:
 群「是否支持充值」开启时，钉钉入站在落会话之后、RAG/LLM 之前早退：
 
 1. 用 `WrapRechargePayload` 包装本轮消息，同步 POST 群档案的 `recharge_api`，`Authorization: Bearer {recharge_token}`（调用完成前不回复钉钉）。地址或 Token 为空则不调用，直接说明本群未开启充值服务。
-2. 三方返回形如 `{"StatusCode":0,"DoResult":"ok","UseTime":0}`：`StatusCode=0` 回「已收到指令：正在调用内部服务，请稍后并留意后续信息~」；否则（含 HTTP/解析失败）回「调用失败，请稍后重试。」
+2. 三方返回形如 `{"StatusCode":0,"DoResult":"…","UseTime":0}`：`StatusCode=0` 用 `DoResult` 作为回执（为空则回默认「已收到指令：正在调用内部服务，请稍后并留意后续信息~」）；否则（含 HTTP/解析失败）回「调用失败，请稍后重试。」
 3. **不再走意图工具、不再润色、不进 `reply_mode`**；本轮只回这一条。
 
 回执走本轮 `session_webhook`（可带 `senderStaffId` 蓝字 @）；失败时可降级 `OrgGroupSend`。没有全局 `letui` 配置。

@@ -43,18 +43,22 @@ func TestWrapRechargePayload(t *testing.T) {
 	}
 }
 
-func TestRechargeForwardOK(t *testing.T) {
-	if !rechargeForwardOK(`{"StatusCode":0,"DoResult":"ok","UseTime":0}`) {
-		t.Fatal("expected ok")
+func TestParseRechargeForward(t *testing.T) {
+	ok, msg := parseRechargeForward(`{"StatusCode":0,"DoResult":"ok","UseTime":0}`)
+	if !ok || msg != "ok" {
+		t.Fatalf("ok case: ok=%v msg=%q", ok, msg)
 	}
-	if rechargeForwardOK(`{"StatusCode":1,"DoResult":"fail","UseTime":0}`) {
-		t.Fatal("expected fail status")
+	ok, msg = parseRechargeForward(`{"StatusCode":1,"DoResult":"fail","UseTime":0}`)
+	if ok || msg != "fail" {
+		t.Fatalf("fail status: ok=%v msg=%q", ok, msg)
 	}
-	if rechargeForwardOK(`not-json`) {
-		t.Fatal("expected bad json fail")
+	ok, msg = parseRechargeForward(`not-json`)
+	if ok || msg != "" {
+		t.Fatalf("bad json: ok=%v msg=%q", ok, msg)
 	}
-	if rechargeForwardOK("") {
-		t.Fatal("expected empty fail")
+	ok, msg = parseRechargeForward("")
+	if ok || msg != "" {
+		t.Fatalf("empty: ok=%v msg=%q", ok, msg)
 	}
 }
 
@@ -80,7 +84,7 @@ func TestTryRechargeForwardPosts(t *testing.T) {
 			t.Errorf("auth %q", r.Header.Get("Authorization"))
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"StatusCode":0,"DoResult":"ok","UseTime":0}`))
+		_, _ = w.Write([]byte(`{"StatusCode":0,"DoResult":"已收到指令：正在调用内部服务，请稍后并留意后续信息~","UseTime":0}`))
 	}))
 	t.Cleanup(third.Close)
 
@@ -123,7 +127,8 @@ func TestTryRechargeForwardPosts(t *testing.T) {
 	if tr.outcome != "recharge_forward" {
 		t.Fatalf("outcome %q", tr.outcome)
 	}
-	if tr.reply != rechargeForwardAckText {
+	wantReply := "已收到指令：正在调用内部服务，请稍后并留意后续信息~"
+	if tr.reply != wantReply {
 		t.Fatalf("reply %q", tr.reply)
 	}
 	body, _ := gotBody.Load().(string)
@@ -140,7 +145,7 @@ func TestTryRechargeForwardPosts(t *testing.T) {
 	if len(webhookBodies) != 1 {
 		t.Fatalf("webhook hits=%d bodies=%v", len(webhookBodies), webhookBodies)
 	}
-	if !strings.Contains(webhookBodies[0], "已收到指令") {
+	if !strings.Contains(webhookBodies[0], wantReply) {
 		t.Fatalf("webhook body %q", webhookBodies[0])
 	}
 }

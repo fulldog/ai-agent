@@ -27,17 +27,20 @@ type rechargeForwardResult struct {
 	UseTime    int    `json:"UseTime"`
 }
 
-// rechargeForwardOK 解析三方正文：StatusCode=0 视为受理成功。
-func rechargeForwardOK(raw string) bool {
+// parseRechargeForward 解析三方正文。StatusCode=0 时 ok=true，ack 文案用 DoResult。
+func parseRechargeForward(raw string) (ok bool, doResult string) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return false
+		return false, ""
 	}
 	var r rechargeForwardResult
 	if err := json.Unmarshal([]byte(raw), &r); err != nil {
-		return false
+		return false, ""
 	}
-	return r.StatusCode == 0
+	if r.StatusCode != 0 {
+		return false, strings.TrimSpace(r.DoResult)
+	}
+	return true, strings.TrimSpace(r.DoResult)
 }
 
 // RechargeForwardInput 包装器入参：清洗后的正文 + 本轮钉钉回调。
@@ -185,10 +188,16 @@ func (b *Bot) tryRechargeForward(ctx context.Context, data *botCallback, tr *msg
 		call = letui.Call
 	}
 	raw, callErr := call(ctx, ep, payload)
-	ok := callErr == nil && rechargeForwardOK(raw)
+	ok, doResult := false, ""
+	if callErr == nil {
+		ok, doResult = parseRechargeForward(raw)
+	}
 	reply := rechargeForwardFailText
 	if ok {
-		reply = rechargeForwardAckText
+		reply = doResult
+		if reply == "" {
+			reply = rechargeForwardAckText
+		}
 	}
 	detail := map[string]any{
 		"ok":    ok,
