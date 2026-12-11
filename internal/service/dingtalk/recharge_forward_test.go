@@ -84,14 +84,13 @@ func TestTryRechargeForwardPosts(t *testing.T) {
 			t.Errorf("auth %q", r.Header.Get("Authorization"))
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"StatusCode":0,"DoResult":"已收到指令：正在调用内部服务，请稍后并留意后续信息~","UseTime":0}`))
+		_, _ = w.Write([]byte(`{"StatusCode":0,"DoResult":"ok","UseTime":0}`))
 	}))
 	t.Cleanup(third.Close)
 
-	var webhookBodies []string
+	var webhookHits atomic.Int32
 	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		webhookBodies = append(webhookBodies, string(raw))
+		webhookHits.Add(1)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{}`))
 	}))
@@ -127,8 +126,7 @@ func TestTryRechargeForwardPosts(t *testing.T) {
 	if tr.outcome != "recharge_forward" {
 		t.Fatalf("outcome %q", tr.outcome)
 	}
-	wantReply := "已收到指令：正在调用内部服务，请稍后并留意后续信息~"
-	if tr.reply != wantReply {
+	if tr.reply != "ok" {
 		t.Fatalf("reply %q", tr.reply)
 	}
 	body, _ := gotBody.Load().(string)
@@ -142,11 +140,8 @@ func TestTryRechargeForwardPosts(t *testing.T) {
 	if payload.Data.Msgid != "msg-fwd" {
 		t.Fatalf("payload %+v", payload)
 	}
-	if len(webhookBodies) != 1 {
-		t.Fatalf("webhook hits=%d bodies=%v", len(webhookBodies), webhookBodies)
-	}
-	if !strings.Contains(webhookBodies[0], wantReply) {
-		t.Fatalf("webhook body %q", webhookBodies[0])
+	if webhookHits.Load() != 0 {
+		t.Fatalf("silent ack must not webhook, hits=%d", webhookHits.Load())
 	}
 }
 

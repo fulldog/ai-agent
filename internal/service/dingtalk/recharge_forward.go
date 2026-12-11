@@ -12,10 +12,7 @@ import (
 	"go.uber.org/zap"
 )
 
-const (
-	rechargeForwardAckText  = "已收到指令：正在调用内部服务，请稍后并留意后续信息~"
-	rechargeForwardFailText = "调用失败，请稍后重试。"
-)
+const rechargeForwardFailText = "调用失败，请稍后重试。"
 
 // rechargeCall 可替换 HTTP 调用，测试用。
 var rechargeCall = letui.Call
@@ -192,17 +189,10 @@ func (b *Bot) tryRechargeForward(ctx context.Context, data *botCallback, tr *msg
 	if callErr == nil {
 		ok, doResult = parseRechargeForward(raw)
 	}
-	reply := rechargeForwardFailText
-	if ok {
-		reply = doResult
-		if reply == "" {
-			reply = rechargeForwardAckText
-		}
-	}
 	detail := map[string]any{
-		"ok":    ok,
-		"body":  previewText(raw, b.previewMax),
-		"reply": reply,
+		"ok":        ok,
+		"body":      previewText(raw, b.previewMax),
+		"do_result": doResult,
 	}
 	if callErr != nil {
 		detail["error"] = callErr.Error()
@@ -210,10 +200,27 @@ func (b *Bot) tryRechargeForward(ctx context.Context, data *botCallback, tr *msg
 			b.log.Warn("recharge forward call", zap.Error(callErr), zap.String("request_id", requestID))
 		}
 	}
+	if ok {
+		// StatusCode=0：静默受理，不向钉钉发回执。
+		detail["silent"] = true
+		if tr != nil {
+			tr.reply = doResult
+			if tr.reply == "" {
+				tr.reply = "silent_ack"
+			}
+		}
+		b.recordStep(tr, stepLLMRequest, eventRechargeForward, detail,
+			zap.Bool("ok", true),
+			zap.Bool("silent", true),
+			zap.String("do_result", doResult),
+		)
+		return true
+	}
+	detail["reply"] = rechargeForwardFailText
 	b.recordStep(tr, stepLLMRequest, eventRechargeForward, detail,
-		zap.Bool("ok", ok),
-		zap.String("reply", reply),
+		zap.Bool("ok", false),
+		zap.String("reply", rechargeForwardFailText),
 	)
-	_ = b.failReply(ctx, data, reply, tr)
+	_ = b.failReply(ctx, data, rechargeForwardFailText, tr)
 	return true
 }
